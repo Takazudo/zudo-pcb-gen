@@ -214,7 +214,7 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
   const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
-    view === "3D" ? ["Switch view ›","Copper inspector","Open PCB","Shortcuts"] :
+    view === "3D" ? ["Switch view ›","Copper inspector",...(preview.available ? ["Open PCB"] : []),"Shortcuts"] :
     ["Switch view ›","Copper inspector","Open JSON","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
     const button = node("button",action);

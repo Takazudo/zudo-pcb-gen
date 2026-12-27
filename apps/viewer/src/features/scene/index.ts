@@ -74,6 +74,8 @@ export function sceneView(manifest?:Manifest) {
       if (blob.size>16*1024*1024) throw Error("Preview limit is 16 MiB");
       const next=await readScene(new Uint8Array(await blob.arrayBuffer()),manifest);
       if (token!==revision) return;
+      // Empty-stage gestures have no board to frame. Preserve later inspection views.
+      if (!scene) fit();
       scene=next;
       const names=new Set([...scene.pads,...scene.traces,...scene.zones].map(item=>item.net).filter(Boolean));
       highlight.replaceChildren(new Option("All PCB nets",""));
@@ -145,7 +147,7 @@ export function sceneView(manifest?:Manifest) {
     if (e.target===highlight) return true;
     if (e.key==="/") {
       e.preventDefault();
-      (highlight.hidden?open:highlight).focus();
+      (open.disabled?canvas:highlight.hidden?open:highlight).focus();
       return true;
     }
     if (e.key.startsWith("Arrow")) move(e.key==="ArrowLeft"?-20:e.key==="ArrowRight"?20:0,
@@ -161,6 +163,7 @@ export function sceneView(manifest?:Manifest) {
   return {
     load,
     handleKey,
+    available:!!context,
     open:()=>open.click(),
     focus:()=>canvas.focus({preventScroll:true}),
     mount(stage:HTMLElement) {

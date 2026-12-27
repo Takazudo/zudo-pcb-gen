@@ -29,11 +29,27 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
     await (await chooser).setFiles({name:"invalid.kicad_pcb",mimeType:"application/octet-stream",buffer:Buffer.from("bad")});
   } else await load(Buffer.from("bad"));
   await page.getByText(/Invalid or unsupported/).waitFor();
+  // Pan the empty stage far enough to hide the entire board if inherited.
+  const canvas=page.locator("#stage canvas");
+  const empty=(await canvas.boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(empty.x+empty.width-3,empty.y+empty.height-3);
+  await page.mouse.down();
+  await page.mouse.move(empty.x+3,empty.y+3,{steps:4});
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
   const chooser=page.waitForEvent("filechooser");
   await click("Open PCB");
   await (await chooser).setFiles({name:"long".repeat(16)+".kicad_pcb",mimeType:"application/octet-stream",buffer:fixture});
   await page.getByText(/40 × 24 × 2 mm/).waitFor();
-  const canvas=page.locator("#stage canvas");
+  const painted=()=>canvas.evaluate(element=>{
+    const c=element as HTMLCanvasElement;
+    const data=c.getContext("2d")!.getImageData(0,0,c.width,c.height).data;
+    let count=0;
+    for (let i=3;i<data.length;i+=4) if (data[i]) count++;
+    return count;
+  });
+  assert.ok(await painted()>1000,"first board must be visible after an empty-stage drag");
   const pixels=()=>canvas.evaluate(c=>(c as HTMLCanvasElement).toDataURL());
   const front=await pixels();
   const rect=(await canvas.boundingBox())!;
@@ -130,4 +146,31 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
   await press("Escape");
   await press("1");
   assert.equal(await page.locator("#details h3").textContent(),"ENABLE");
+
+  if (width!==390 && width!==1440) return;
+  await page.reload();
+  await page.locator("#stage svg").waitFor();
+  await press("3");
+  await page.keyboard.down("Shift");
+  for (let i=0;i<Math.ceil(width/20)+5;i++) await press("ArrowLeft");
+  await page.keyboard.up("Shift");
+  await load(fixture);
+  await page.getByText(/40 × 24 × 2 mm/).waitFor();
+  assert.ok(await painted()>1000,"first board must be visible after empty-stage keyboard pan");
+
+  await page.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null;});
+  await page.reload();
+  await page.locator("#stage svg").waitFor();
+  await press("3");
+  await page.getByText("Canvas rendering is disabled.").waitFor();
+  assert.ok(await page.getByRole("button",{name:"Open PCB"}).isDisabled());
+  await click("Application menu");
+  assert.equal(await page.getByRole("menuitem",{name:"Open PCB"}).count(),0);
+  await press("End");
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),"Shortcuts");
+  await shot("scene-no-canvas");
+  await press("Escape");
+  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute("aria-label")),"Application menu");
+  await press("/");
+  assert.equal(await focus(),"CANVAS");
 }
