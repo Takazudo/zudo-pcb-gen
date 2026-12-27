@@ -11,20 +11,20 @@ before(() => {
   verifyViewerAssets();
 });
 
-for (const surface of ["illustration", "copper"]) {
-  test("production SPA and self-contained offline document · "+surface, {timeout:90000}, async () => {
-    await verifyRoutes(surface);
+for (const surface of ["illustration", "copper"]) for (const offline of [false,true]) {
+  test("production "+(offline?"offline document":"SPA")+" · "+surface, {timeout:90000}, async () => {
+    await verifyRoute(surface,offline);
   });
 }
 
-async function verifyRoutes(surface:string) {
+async function verifyRoute(surface:string, offline:boolean) {
   const engine = process.env.VIEWER_WEBKIT === "1" ? webkit : chromium;
   const executablePath = engine === webkit ? process.env.WEBKIT_BIN : process.env.CHROME_BIN;
   const browser = await engine.launch(executablePath ? {executablePath} : {});
   const errors: string[] = [];
   console.log(engine.name(), browser.version());
   try {
-    for (const offline of [false,true]) for (const width of [390,819,820,821,822,1440]) {
+    for (const width of [390,819,820,821,822,1440]) {
       const page = await browser.newPage({viewport:{width,height:900},locale:"en-US",
         colorScheme:"dark",reducedMotion:"reduce",deviceScaleFactor:1,serviceWorkers:"block"});
       page.setDefaultTimeout(4000);
@@ -50,7 +50,10 @@ async function verifyRoutes(surface:string) {
       const press = (key:string) => page.keyboard.press(key);
       await loc("#stage svg").waitFor();
       const shot = async (name:string) => {
-        if(process.env.VIEWER_SHOTS) await page.screenshot({path:"test-results/"+engine.name()+"/"+entry+width+name+".png"});
+        if (!process.env.VIEWER_SHOTS) return;
+        // Keep hover off controls when comparing the SPA and standalone document.
+        await page.mouse.move(0,0);
+        await page.screenshot({path:"test-results/"+engine.name()+"/"+entry+width+name+".png"});
       };
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
