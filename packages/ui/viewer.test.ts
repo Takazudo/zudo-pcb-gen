@@ -3,17 +3,19 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { example } from "../../apps/viewer/src/demo.ts";
 
 test("production SPA and self-contained offline document", { timeout: 90000 }, async () => {
   execFileSync(process.execPath,["apps/viewer/build.mjs"],{stdio:"inherit"});
   verifyViewerAssets();
-  const browser = await chromium.launch(process.env.CHROME_BIN ? {executablePath:process.env.CHROME_BIN} : {});
+  const engine = process.env.VIEWER_WEBKIT === "1" ? webkit : chromium;
+  const executablePath = engine === webkit ? process.env.WEBKIT_BIN : process.env.CHROME_BIN;
+  const browser = await engine.launch(executablePath ? {executablePath} : {});
   const errors: string[] = [];
-  console.log(browser.version());
+  console.log(engine.name(), browser.version());
   try {
-    for (const offline of [false,true]) for (const width of [390,820,821,1440]) {
+    for (const offline of [false,true]) for (const width of [390,819,820,821,822,1440]) {
       const page = await browser.newPage({viewport:{width,height:900},locale:"en-US",
         colorScheme:"dark",reducedMotion:"reduce",deviceScaleFactor:1,serviceWorkers:"block"});
       page.setDefaultTimeout(4000);
@@ -38,7 +40,7 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       const press = (key:string) => page.keyboard.press(key);
       await loc("#stage svg").waitFor();
       const shot = async (name:string) => {
-        if(process.env.VIEWER_SHOTS) await page.screenshot({path:"test-results/"+entry+width+name+".png"});
+        if(process.env.VIEWER_SHOTS) await page.screenshot({path:"test-results/"+engine.name()+"/"+entry+width+name+".png"});
       };
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
@@ -61,6 +63,15 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       await page.getByRole("menuitem",{name:"Show on schematic"}).click();
       assert.equal(await loc("#details h3").textContent(),"ENABLE");
       assert.equal(await loc("#stage [aria-pressed=true]").getAttribute("data-net"),"enable");
+      await loc('#stage [data-net="pulse"] circle').first().click({button:"right"});
+      await page.getByRole("menuitem",{name:"Show on board"}).click();
+      assert.equal(await loc("#details h3").textContent(),"PULSE");
+      assert.equal(await button("F.Cu").getAttribute("aria-pressed"),"true");
+      assert.equal(await loc("#stage [aria-pressed=true]").getAttribute("data-net"),"pulse");
+      assert.equal(await transform(),before);
+      await shot("revealed");
+      await enable.click();
+      await press("2");
       await press("1");
       assert.equal(await transform(),before);
       await enable.focus();
@@ -87,6 +98,15 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       await press("/");
       await page.keyboard.type("TP3");
       assert.equal(await loc("#nets button").count(),1);
+      assert.equal(await loc("#details h3").textContent(),"ENABLE");
+      await press("Enter");
+      assert.equal(await loc("#details h3").textContent(),"PULSE");
+      assert.equal(await loc("#stage [aria-pressed=true]").getAttribute("data-net"),"pulse");
+      await shot("search");
+      await page.keyboard.type("x");
+      assert.equal(await loc("#nets button").count(),0);
+      await press("Enter");
+      assert.equal(await loc("#details h3").textContent(),"PULSE");
       await press("Escape");
       await button("3D").click();
       await page.getByText(/3D unavailable/).waitFor();
@@ -94,10 +114,13 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       await page.getByText(/have not run/).waitFor();
       await button("Board").click();
       const upload = (text:string) => loc("#file").setInputFiles({name:"drawing.json",mimeType:"application/json",buffer:Buffer.from(text)});
-      await upload("{");
-      await loc("output").filter({hasText:"Invalid"}).waitFor();
+      assert.equal(await button("Fit drawing").innerText(),"125%");
       await upload('{"version":1,"title":"Empty","nets":[]}');
       await page.getByText(/Empty project/).waitFor();
+      assert.equal(await button("Fit drawing").innerText(),"100%");
+      await shot("empty");
+      await upload("{");
+      await loc("output").filter({hasText:"Invalid"}).waitFor();
       await upload(example.replace("Beacon","Z".repeat(120)).replace("ENABLE","Q".repeat(150)));
       await loc("#nets button").nth(1).click();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

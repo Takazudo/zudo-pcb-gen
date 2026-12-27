@@ -13,8 +13,10 @@ application with scripts, CSS and the ZFB notice inlined. Use localhost or
 another secure context for Web Crypto. The root build script is a separate
 nonvisual test. No runtime services or package downloads are required.
 
-Select PULSE or search for TP3. Switch to Schematic with 2, then return with
-1. Each drawing retains its own camera. Secondary click a different row or
+Select PULSE or search for TP3 and press Enter to inspect the first result.
+Escape clears the filter. Switch to Schematic with 2, then return with 1.
+Show on board reveals the target layer. Switching views alone preserves
+layer choices. Opening a new snapshot resets zoom even on an empty drawing. Each drawing retains its own camera. Secondary click a different row or
 press Shift+F10 on a pin group to inspect its net. Use the application menu for
 shortcuts. On narrow screens the panels become horizontal scrolling strips.
 The interface currently uses English and a fixed dark palette.
@@ -36,7 +38,13 @@ on F.Cu or B.Cu. Up to 128 nets, including zero. Labels are 1–160 characters.
 See [parseDrawing and Project](../../packages/ui/project.ts). Coordinates
 are display units within 640 × 400. Lines join authored points. The schematic
 is a logical pin strip. Neither view establishes electrical connectivity.
-Long pin labels can overlap on dense drawings. Full labels are in the inspector.
+The schematic uses a fixed 400-unit height. At 12 rows, the 33⅓-unit pitch
+puts pin labels 28 units above the line, on top of the preceding row. In a
+1440 × 900 test with CONTROL_CHANNEL_0 through CONTROL_CHANNEL_11, three
+pins per net (PORT_A_PIN0, MIDPOINT_0, PORT_B_PIN0 and so on), Chromium
+and WebKit both measured 21 overlapping text-box pairs and 33 labels
+crossed by a line at fit zoom. The layout work remains with H. For now,
+use search and Isolate, then read the full pin names in the inspector.
 The demo is an original illustrative breakout drawn in src/demo.ts.
 
 ## Extending the application
@@ -64,13 +72,17 @@ The demo is an original illustrative breakout drawn in src/demo.ts.
 
 ```sh
 CHROME_BIN="$(command -v chromium)" VIEWER_SHOTS=1 npm run verify
+# With Playwright WebKit and its runtime dependencies installed
+VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node --test packages/ui/viewer.test.ts
 ```
 
-The optional captures go to ignored test-results. Compare board, edge menu
-and stale states across both documents at 390, 820, 821 and 1440 × 900,
+WEBKIT_BIN optionally specifies the Playwright WebKit executable. Captures
+go to ignored test-results under each engine. Compare board, revealed net,
+edge menu, search, empty and stale states across both documents at
+390, 819, 820, 821, 822 and 1440 × 900,
 DPR 1, dark, reduced motion, en-US. Playwright fulfills only built assets at
 a localhost origin and rejects external requests. This tests the standalone
-bytes with no network dependencies. Direct file-scheme access, WebKit,
+bytes with no network dependencies. Direct file-scheme access,
 packaged native focus and actual watcher events require separate verification.
 
 ### Reference decisions

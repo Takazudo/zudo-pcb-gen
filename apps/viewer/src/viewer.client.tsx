@@ -147,7 +147,6 @@ function draw() {
     frame.append(group);
   });
   stage.append(count ? sheet : node("p","No visible nets · Check layers or isolation"));
-  transform();
 }
 
 function render() {
@@ -163,6 +162,8 @@ function render() {
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
   draw();
+  // Empty, loading and unavailable views also have a current camera.
+  transform();
   const details = el("details");
   details.replaceChildren();
   if (net) {
@@ -216,7 +217,15 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
 function run(action: string, id?: ObjectId) {
   if (action === "Switch view ›") return menu(opener,popup.offsetLeft,popup.offsetTop,true);
   dismiss();
-  if (id) session.selected = id;
+  if (id) {
+    const net = nets().find(candidate => candidate.id === id);
+    if (!net) return;
+    session.selected = net.id;
+    // Explicit navigation reveals only the target layer. A view switch or
+    // refresh alone must never override the user's layer choices.
+    if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
+      hidden.delete(net.layer);
+  }
   if (views.includes(action)) view = action;
   switch (action) {
     case "menu": {
@@ -276,6 +285,10 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (e.target === search) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      el("nets").querySelector("button")?.click();
+    }
     if (e.key === "Escape") { search.value = ""; list(); stage.focus(); }
     return;
   }
