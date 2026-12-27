@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { cornerExample } from "./corner-example.ts";
 import { chromium, webkit } from "playwright-core";
 
 // Exercise a disposable ZFB host until the shared shell owns the Copper command.
@@ -87,13 +88,37 @@ test("copper feature on a disposable ZFB shell and offline build", {timeout:9000
     assert.ok(await button("Open · GATE · 3").isVisible());
     assert.equal(await stage.locator("[data-part=via]").count(),0);
     await shot("cut");
+    const colors = await stage.locator("[data-part=pad] path:first-of-type").evaluateAll(nodes=>
+      nodes.map(p=>getComputedStyle(p).stroke));
+    const sides = await stage.locator("[data-part=track] path").evaluateAll(nodes=>
+      nodes.map(p=>getComputedStyle(p).stroke));
+    const keys = await dlg.locator(".legend small").evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).color));
+    assert.equal(new Set(keys).size,2);
+    assert.deepEqual(new Set(colors),new Set(keys));
+    assert.deepEqual(new Set(sides),new Set(keys));
+    const track = stage.locator("[data-part=track]").last();
+    await track.dispatchEvent("contextmenu",{clientX:100,clientY:160});
+    assert.ok(!await dlg.getByRole("menuitem",{name:"Simulate cut"}).isVisible());
+    assert.ok(await dlg.getByRole("menuitem",{name:"Restore previous cut"}).isVisible());
+    await press("Escape");
     await button("Restore via").click();
+    assert.equal(await dlg.locator(".legend").count(),0);
     assert.equal(await camera(),before);
     assert.match(await details.innerText(),/Connected in model/);
     await button("Fit").click();
     await stage.locator("[data-part=pad]").first().click();
     assert.equal(await details.locator("button[aria-pressed=true]").count(),1);
     await button("B.Cu").click();
+    const to = dlg.getByLabel("To pad");
+    await to.selectOption({index:2});
+    assert.equal(await button("B.Cu").getAttribute("aria-pressed"),"true");
+    assert.match(await stage.locator("[data-selected] title").textContent()??"",/TP1.1/);
+    await stage.focus();
+    await press("Shift+F10");
+    assert.ok(await dlg.getByRole("menuitem",{name:"Trace from pad"}).isVisible());
+    await shot("drawing-menu");
+    await press("Escape");
+    assert.ok(await stage.evaluate(e=>document.activeElement===e));
     await button("J2.1 · B.Cu").click();
     assert.equal(await button("B.Cu").getAttribute("aria-pressed"),"true");
     await press("/");
@@ -149,6 +174,41 @@ test("copper feature on a disposable ZFB shell and offline build", {timeout:9000
       await dlg.getByText(/^synth.kicad_pcb/).waitFor();
       assert.equal(await button("J5.3 · F.Cu").getAttribute("aria-pressed"),"true");
       assert.equal(await camera(),position);
+      await page.evaluate(next=>{
+        const original = File.prototype.arrayBuffer;
+        File.prototype.arrayBuffer = function(){
+          File.prototype.arrayBuffer = original;
+          return new Promise<ArrayBuffer>(resolve=>{
+            window.addEventListener("finish-rename",()=>resolve(new TextEncoder().encode(next).buffer),{once:true});
+          });
+        };
+      },named.replace("CHECK","RENAMED"));
+      await button("Refresh").click();
+      await button("J5.3 · F.Cu").click({button:"right"});
+      const expired = await dlg.getByRole("menuitem",{name:"Inspect net"}).elementHandle();
+      await page.evaluate(()=>window.dispatchEvent(new Event("finish-rename")));
+      await details.getByText("RENAMED",{exact:true}).waitFor();
+      assert.ok(!await dlg.getByRole("menu").isVisible());
+      assert.ok(await stage.evaluate(e=>document.activeElement===e));
+      await expired.evaluate(e=>(e as HTMLElement).click());
+      assert.deepEqual(errors,[]);
+      assert.equal(await details.locator("h3").textContent(),"RENAMED");
+      assert.equal(await button("J5.3 · F.Cu").getAttribute("aria-pressed"),"true");
+      // Reuse the UUID without an assignment. Neither the old object nor an empty net may glow.
+      await page.evaluate(next=>{
+        const original = File.prototype.arrayBuffer;
+        File.prototype.arrayBuffer = function(){
+          File.prototype.arrayBuffer = original;
+          return Promise.resolve(new TextEncoder().encode(next).buffer);
+        };
+      },named.replace("(net 1)",""));
+      await button("Refresh").click();
+      await dlg.getByText(/^Selection removed/).waitFor();
+      assert.equal(await stage.locator("[data-selected]").count(),0);
+      assert.equal(await details.locator("h3").count(),0);
+      assert.equal(await stage.locator("g").getAttribute("opacity"),"0.42");
+      assert.equal(await camera(),position);
+      await shot("expired");
       await page.evaluate(()=>{
         const original = File.prototype.arrayBuffer;
         File.prototype.arrayBuffer = function(){
@@ -165,6 +225,10 @@ test("copper feature on a disposable ZFB shell and offline build", {timeout:9000
       await dlg.getByText("No supported copper").waitFor();
       await page.evaluate(()=>window.dispatchEvent(new Event("release-board")));
     }
+    await load(cornerExample(true));
+    await dlg.getByText("Incomplete geometry",{exact:true}).waitFor();
+    assert.equal(await stage.locator("[data-part=pad]").count(),1);
+    await shot("incomplete");
     await button("Example").click();
     await dlg.getByText("Connected in model",{exact:true}).waitFor();
     await press("Escape");

@@ -1,4 +1,6 @@
 import type { Board } from "../kicad/index.ts";
+import type { SourceForm } from "../kicad/model.ts";
+import { children } from "../kicad/sexpr.ts";
 import type { Diagnostic, ObjectId } from "../contracts/index.ts";
 import { contact, disk, enclosed, fill, rounded, trace, type Shape } from "./geometry.ts";
 
@@ -89,7 +91,10 @@ function netView(name: string, all: Copper[], links: Contacts, cuts: readonly st
 }
 export type NetView = ReturnType<typeof netView>;
 
-export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] = []) {
+export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] = [], source?: SourceForm) {
+  // The normalized board does not carry chamfer or per-layer padstack fields.
+  const padForms = new Map(source && source.root.tag==="kicad_pcb" ?
+    children(source.root,"footprint").flatMap(fp=>children(fp,"pad").map(p=>[p.span[0],p] as const)) : []);
   const layers = board.stack.map(l=>l.name).filter(n=>n.endsWith(".Cu"));
   if (!layers.length || new Set(layers).size!==layers.length || layers.length>64)
     throw Error("Invalid copper stack");
@@ -123,7 +128,17 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
       const { net, shape, width, height, angle, centre, drill, pin } = pad;
       const copper = expand(pad.layers);
       if (pad.type==="np_thru_hole" || !copper.length) continue;
-      if (skipped.has(pad.origin.span?.[0]) || !["circle","oval","rect","roundrect"].includes(shape) ||
+      const span = pad.origin.span;
+      const raw = span && padForms.get(span[0]);
+      const verified = raw && raw.span[1]===span[1] && source?.origin.hash===pad.origin.hash &&
+        source.origin.source===pad.origin.source;
+      if ((shape==="roundrect" && !verified) ||
+          (verified && children(raw).some(c=>c.tag==="chamfer" || c.tag==="chamfer_ratio"))) {
+        omit(net,"Unsupported or unverified pad corner omitted");
+        continue;
+      }
+      if ((verified && children(raw,"padstack").length) || skipped.has(span?.[0]) ||
+          !["circle","oval","rect","roundrect"].includes(shape) ||
           (shape==="circle" && width!==height) || !["smd","connect","thru_hole"].includes(pad.type)) {
         omit(net,"Unsupported pad geometry omitted");
         continue;
@@ -179,6 +194,7 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
     group.push(item);
     byName.set(item.net,group);
   }
+  for (const name of limited) if (name && !byName.has(name)) byName.set(name,[]);
   const nets = new Map<string,NetView>();
   for (const [name,group] of byName) nets.set(name,netView(name,group,contacts(group),[]));
   function search(query: string) {

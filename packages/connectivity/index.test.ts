@@ -2,16 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { projectId, request } from "../contracts/index.ts";
 import { importProject } from "../kicad/index.ts";
+import { cornerExample } from "./corner-example.ts";
 import { inspectCopper } from "./index.ts";
 
-async function read(body: string) {
+async function sample(body: string) {
   const text = `(kicad_pcb (version 20240108)
     (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (2 "In2.Cu" signal) (31 "B.Cu" signal))
     (net 1 "BUS") (net 2 "OTHER") ${body})`;
+  return project(text);
+}
+async function project(text:string) {
   const result = await importProject(request(projectId("test"), 1, 1), "sample",
     new Map([["sample.kicad_pcb", new TextEncoder().encode(text)]]));
   assert.ok(result.ok, result.diagnostics[0]?.message);
-  return result.snapshot.data.board!;
+  return {board:result.snapshot.data.board!, diagnostics:result.diagnostics,
+    document: result.snapshot.data.documents.get("sample.kicad_pcb")!};
+}
+async function read(body:string) {
+  return (await sample(body)).board;
 }
 const fp = (pads: string) => `(footprint "Lab:Contact" (property "Reference" "J7")
   (property "Value" "Clock") (layer "F.Cu") (at 0 0) ${pads})`;
@@ -109,10 +117,10 @@ test("arcs take the sweep through mid, never connect along the chord", async () 
 });
 
 test("rounded corners and rotated pad extents do not use bounding boxes", async () => {
-  const board = await read(fp('(pad "1" smd roundrect (at 0 0) (size 4 4) (roundrect_rratio 0.25) (layers "F.Cu") (net 1))' +
+  const {board,diagnostics,document} = await sample(fp('(pad "1" smd roundrect (at 0 0) (size 4 4) (roundrect_rratio 0.25) (layers "F.Cu") (net 1))' +
     '(pad "2" smd rect (at 5 0 90) (size 1 6) (layers "F.Cu") (net 1))' +
     pad(2.2,"F.Cu",3,2.2) + pad(5,"F.Cu",4,2)));
-  assert.deepEqual(inspectCopper(board).nets.get("BUS")!.groups.map(g=>g.length),[2,1,1]);
+  assert.deepEqual(inspectCopper(board,diagnostics,document).nets.get("BUS")!.groups.map(g=>g.length),[2,1,1]);
 });
 
 test("offset rotates the copper flash about the drill anchor, as in native plots", async () => {
@@ -134,4 +142,28 @@ test("a stable UUID identifies one occurrence independent of enumeration", async
     assert.equal(bus.pads.find(p=>p.source)?.id,"pad:board:"+id);
     assert.throws(()=>bus.simulate([bus.pads[0]!.id]),/Cut/);
   }
+});
+
+test("a chamfer cannot inherit the contact at a removed corner of a roundrect", async () => {
+  const plain = await project(cornerExample(false));
+  const cut = await project(cornerExample(true));
+  const graph = inspectCopper(plain.board,plain.diagnostics,plain.document);
+  assert.equal(graph.limited.size,0);
+  assert.equal(graph.nets.get("CHECK")!.groups[0]!.length,2);
+  for (const source of [cut.document,plain.document,undefined]) {
+    const uncertain = inspectCopper(cut.board,cut.diagnostics,source);
+    assert.ok(uncertain.limited.has("CHECK"),"Missing or unsupported corner evidence must mark this net incomplete");
+    assert.equal(uncertain.nets.get("CHECK")!.pads.length,1);
+    assert.ok(uncertain.warnings.some(w=>w.includes("corner")));
+  }
+});
+
+test("a net stays discoverable when corner checks exclude all of its assigned copper", async () => {
+  const {board,diagnostics,document} = await sample(fp(
+    '(pad "1" smd roundrect (at 1 1) (size 4 4) (layers "F.Cu") (roundrect_rratio 0.05) '+
+    '(chamfer_ratio 0.45) (chamfer top_left) (net 1))'));
+  const graph = inspectCopper(board,diagnostics,document);
+  assert.ok(graph.limited.has("BUS"));
+  assert.equal(graph.items.length,0);
+  assert.equal(graph.search("bus")[0]?.name,"BUS");
 });

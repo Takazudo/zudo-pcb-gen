@@ -1,11 +1,12 @@
 # Copper inspection
 
 This browser entry consumes the validated KiCad board projection. Supply its
-diagnostics with the board so complex pad stacks can be excluded. No original
+diagnostics and matching parsed board document to check the pad geometry. No original
 bytes, schematic data, native reports or project files are modified.
 
 ```ts
-const graph = inspectCopper(result.snapshot.data.board, result.diagnostics);
+const { board, documents } = result.snapshot.data;
+const graph = inspectCopper(board, result.diagnostics, documents.get("board.kicad_pcb"));
 const bus = graph.search("J7.1")[0];
 if (bus && bus.pads.length >= 2) {
   const [a,b] = bus.pads;
@@ -45,6 +46,37 @@ if (bus && bus.pads.length >= 2) {
   estimate is unsuitable for length matching. There is no cross-net short,
   clearance, current, thermal, schematic parity or fabrication qualification.
 
+## Rounded and chamfered corners
+
+The board projection alone cannot establish the absence of chamfers. A
+roundrect requires a matching source path, digest and pad span. Omit the
+pad and mark its assigned net incomplete if evidence is missing or if the
+pad declares chamfers. Such a net remains discoverable even when all its
+pads are omitted. No chamfered pad shape is inferred.
+
+To repeat the synthetic comparison from the repository root with KiCad
+10.0.9, use an empty temporary output directory.
+
+```sh
+out="$(mktemp -d)"
+node --input-type=module - "$out" <<'JS'
+import { writeFileSync } from "node:fs";
+import { cornerExample } from "./packages/connectivity/corner-example.ts";
+for (const name of ["plain", "cut"]) {
+  writeFileSync(process.argv[2]+"/"+name+".kicad_pcb", cornerExample(name==="cut"));
+}
+JS
+for name in plain cut; do
+  kicad-cli pcb drc --format json --severity-all -o "$out/$name.json" "$out/$name.kicad_pcb"
+done
+```
+
+The rounded control had zero unconnected items. Clipping its top left
+corner produced one unconnected item and a dangling track. Both reports
+had two fixture library warnings. The inspector connects the control and
+reports the chamfered variant as incomplete. This comparison concerns
+only the synthetic corner contact.
+
 ## Viewer handoff
 
 The entry in apps/viewer/src/features/copper/index.ts exports openCopper().
@@ -54,7 +86,8 @@ The modal pairs a logical assignment list and physical pad groups with a
 layered drawing. Open PCB reads a single local KiCad board up to 4 MiB.
 Refresh rereads that file snapshot. Reopen to choose new bytes. A failed
 refresh retains the last good view marked stale. A fresh open clears state.
-Cuts apply in memory and clear on successful refresh. No file watching.
+A successful refresh dismisses old menus, clears the simulated cut and
+drops selections that lose their assignment. No file watching.
 
 The existing v1 drawing is illustrative. It supplies no physical geometry.
 Until the shared owner connects the command and reviews the asset inventory,
@@ -75,7 +108,10 @@ separate visual review are still integration gates.
 
 The example is an original synthetic breakout. GATE branches to a monitor.
 Trace J1.1 to J2.1, isolate the path and simulate removing its via. Restore
-the via and compare RETURN, which uses a stored pour. Use slash for search,
+the via before simulating another cut. When pads are disconnected, the
+drawing legend and the pad list share numbered colors. Selecting a path
+endpoint reveals its layers. Compare RETURN, which uses a stored pour.
+Use slash for search,
 Shift+F10 for contextual actions, arrow keys on the drawing to pan, plus
 or minus to zoom and zero to fit. Escape dismisses the active menu first.
 The inspector reuses the shell's control height, inset, gap, line, panel

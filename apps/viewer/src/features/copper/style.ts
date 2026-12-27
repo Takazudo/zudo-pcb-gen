@@ -21,6 +21,9 @@ dialog.copper {
 .copper .stage { min-height:0;position:relative;overflow:hidden;
   background:radial-gradient(#263646 1px,transparent 1px) center / 20px 20px }
 .copper svg { width:100%;height:100%;cursor:grab;touch-action:none;user-select:none }
+.copper .legend { position:absolute;inset:auto var(--inset) var(--inset);display:flex;gap:var(--inset);
+  padding:.375rem .625rem;border-radius:5px;background:#101924ed;overflow:auto;white-space:nowrap }
+.copper [data-group][data-selected] { filter:brightness(1.3) drop-shadow(0 0 .12px #fff) }
 .copper .stage p { position:absolute;left:5%;width:90%;top:42%;text-align:center }
 .copper [data-part] { cursor:pointer }
 .copper .split { border-top:1px solid var(--line);padding-top:var(--inset);margin-top:var(--inset) }

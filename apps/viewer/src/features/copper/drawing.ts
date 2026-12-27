@@ -2,6 +2,8 @@ import type { Copper } from "../../../../../packages/connectivity/index.ts";
 import type { Shape } from "../../../../../packages/connectivity/geometry.ts";
 
 const unit = 2_000_000;
+export const groupColor = (group:number)=>group===1?"#ffe477":group===2?"#ff91c7":
+  "hsl("+Math.round((group*137.5)%360)+" 85% 74%)";
 const ns = "http://www.w3.org/2000/svg";
 const centre = (s:Shape) => [(s.left+s.right)/2/unit,(s.top+s.bottom)/2/unit] as const;
 
@@ -85,24 +87,32 @@ export function drawing(svg: SVGSVGElement) {
   };
   svg.onpointerup = svg.onpointercancel = () => { drag=undefined; };
 
+  let keyboardTarget: {item:Copper; node:SVGGElement} | undefined;
   function paint(items:Copper[], hidden:Set<string>, net:string, path:Set<string> | undefined,
-                 isolated:boolean, selected:string, cut:string, pick:(item:Copper,menu?:MouseEvent)=>void) {
-    const active = (i:Copper)=>path ? path.has(i.id) : i.net===net;
+                 isolated:boolean, selected:string, cut:string, groups:Map<string,number>,
+                 pick:(item:Copper,menu?:MouseEvent)=>void) {
+    keyboardTarget = undefined;
+    const active = (i:Copper)=>path ? path.has(i.id) : !!net && i.net===net;
     const order = (i:Copper)=>(active(i)?10:0)+(i.kind==="pour"?0:i.kind==="pad"?2:i.kind==="via"?3:1);
     const fragment = document.createDocumentFragment();
     for (const i of items.filter(i=>i.id!==cut && (!isolated || active(i)) &&
         i.layers.some(l=>!hidden.has(l))).sort((a,b)=>order(a)-order(b))) {
       const g = document.createElementNS(ns,"g");
       const title = document.createElementNS(ns,"title");
-      title.textContent = (i.net||"Unassigned")+" · "+location(i);
+      const group = groups.get(i.id);
+      title.textContent = (i.net||"Unassigned")+" · "+location(i)+(group?" · Group "+group:"");
       g.append(title);
       const tint = i.layers.length>1 ? "#c2b7db" : i.layers[0]==="F.Cu"?"#ff977c":
         i.layers[0]==="B.Cu"?"#77bdff":"#c799f0";
-      g.append(draw(i.shape,i.id===selected?"#77e2c4":active(i)?"#ffe477":tint));
+      const color = group ? groupColor(group) : i.id===selected?"#77e2c4":active(i)?"#ffe477":tint;
+      g.append(draw(i.shape,color));
       if (i.bore) g.append(draw(i.bore,"#0d1620"));
       g.setAttribute("opacity",String((active(i)?1:0.42)*(i.kind==="pour"?0.55:1)));
       if (i.net) {
         g.dataset.part = i.kind;
+        if (group) g.dataset.group = String(group);
+        if (i.id===selected || (!selected && !keyboardTarget && active(i))) keyboardTarget = {item:i,node:g};
+        if (i.id===selected) g.dataset.selected = "true";
         g.onclick = () => { if (!moved) pick(i); };
         g.oncontextmenu = event => { event.preventDefault(); pick(i,event); };
       }
@@ -110,5 +120,5 @@ export function drawing(svg: SVGSVGElement) {
     }
     svg.replaceChildren(fragment);
   }
-  return { fit,scale,locate,paint };
+  return { fit,scale,locate,paint,target:()=>keyboardTarget };
 }

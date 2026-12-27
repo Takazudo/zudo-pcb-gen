@@ -1,7 +1,7 @@
 import { inspectCopper, type Copper, type Inspection } from "../../../../../packages/connectivity/index.ts";
 import { projectId, request } from "../../../../../packages/contracts/index.ts";
 import { importProject } from "../../../../../packages/kicad/index.ts";
-import { drawing, label, location } from "./drawing.ts";
+import { drawing, groupColor, label, location } from "./drawing.ts";
 import { demo } from "./example.ts";
 import { style } from "./style.ts";
 
@@ -36,7 +36,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       <div class="scene">
         <div class="bar" role="group" aria-label="Copper controls"></div>
         <div class="stage">
-          <svg tabindex="0" role="img" aria-label="Copper drawing. Arrow keys pan, plus and minus zoom."></svg>
+          <svg tabindex="0" role="img" aria-label="Copper drawing. Arrow keys pan, plus and minus zoom. Shift+F10 opens actions for the selected or first visible active object."></svg>
           <p></p>
         </div>
       </div>
@@ -62,12 +62,19 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   function dismiss(restore=true) {
     if (popup.hidden) return;
     popup.hidden = true;
-    if (restore) returnTo.focus();
+    popup.replaceChildren();
+    if (restore) (returnTo.isConnected?returnTo:svg).focus();
   }
   function menu(i:Copper, anchor:HTMLElement|SVGElement, x:number, y:number) {
+    if (!graph?.nets.get(i.net)?.items.includes(i) || i.id===cut) return;
+    const owner = graph;
     returnTo = anchor;
     const entry = (text:string,action:()=>void) => {
-      const b = button(text,()=>{ dismiss(); action(); });
+      const b = button(text,()=>{
+        if (graph!==owner || popup.hidden || !popup.contains(b)) return;
+        dismiss();
+        action();
+      });
       b.role = "menuitem";
       return b;
     };
@@ -76,7 +83,9 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       select(i);
     }));
     if (i.kind==="pad") popup.append(entry("Trace from pad",()=>select(i,true)));
-    else if (i.kind!=="pour") popup.append(entry("Simulate cut",()=>{ select(i); toggleCut(i.id); }));
+    else if (i.kind!=="pour") popup.append(cut ?
+      entry("Restore previous cut",()=>toggleCut("")) :
+      entry("Simulate cut",()=>{ if (net!==i.net) choose(i.net); toggleCut(i.id); }));
     popup.hidden = false;
     popup.style.left = Math.max(4,Math.min(x,innerWidth-Math.ceil(popup.getBoundingClientRect().width)-4))+"px";
     popup.style.top = Math.max(4,Math.min(y,innerHeight-Math.ceil(popup.getBoundingClientRect().height)-4))+"px";
@@ -117,6 +126,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     render();
   }
   function toggleCut(id:string) {
+    if (id && cut) return;
     cut = id;
     selected = "";
     pathOnly = false;
@@ -135,7 +145,8 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         if (direct) select(direct,false,true);
         else { choose(n.name); render(); }
       },n.name===net);
-      bindContext(b,direct??n.pads[0]??n.items[0]!);
+      const context = direct??n.pads[0]??n.items.find(i=>i.id!==cut);
+      if (context) bindContext(b,context);
       list.append(b);
     }
     if (!list.childElementCount) list.append(line("No matching nets","small"));
@@ -152,12 +163,22 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     const path = current?.path(from,to);
     const route = pathOnly && path && from!==to ? new Set(path.items.map(item=>item.id)) : undefined;
     filter();
-    view.paint(graph.items,hidden,net,route,isolated,selected,cut,(i,e)=>{
+    const groups = new Map<string,number>();
+    if (current && current.groups.length>1) {
+      let group = 0;
+      for (const island of current.islands) {
+        if (!island.some(i=>i.kind==="pad")) continue;
+        group++;
+        for (const i of island) groups.set(i.id,group);
+      }
+    }
+    view.paint(graph.items,hidden,net,route,isolated,selected,cut,groups,(i,e)=>{
       if (e) menu(i,svg,e.clientX,e.clientY);
       else select(i);
     });
     const isolate = button("Isolate",()=>{ isolated=!isolated; render(); },isolated);
     isolate.disabled = !current;
+    get(".scene .legend")?.remove();
     controls.replaceChildren(isolate,button("−",()=>view.scale(.8)),button("Fit",()=>view.fit(graph!.items)),
       button("+",()=>view.scale(1.25)),...graph.layers.map(layer=>{
         const b = button(layer,()=>{
@@ -174,6 +195,15 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     note.textContent = [...(removed?["Simulated cut on "+removed.net+" · source unchanged"]:[]),
       ...graph.warnings,"Same-net geometry only"].join(" · ");
     if (!current) return;
+    if (groups.size) {
+      const legend = line("","div","legend");
+      for (const [index,pads] of current.groups.entries()) {
+        const key = line("● Group "+(index+1)+" · "+pads.length,"small");
+        key.style.color = groupColor(index+1);
+        legend.append(key);
+      }
+      get(".stage").append(legend);
+    }
     const summary = line("","div","stack"), trace = line("","div","stack split");
     const count = current.groups.length;
     const limited = graph.limited.has(net);
@@ -217,7 +247,9 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         select.onchange = ()=>{
           if (first) from = select.value; else to = select.value;
           selected = select.value; pathOnly = true;
-          onProbe?.(current.pads.find(p=>p.id===selected)!);
+          const pad = current.pads.find(p=>p.id===selected)!;
+          for (const layer of pad.layers) hidden.delete(layer);
+          onProbe?.(pad);
           render();
         };
         field.append(name,select);
@@ -236,7 +268,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     const pins = line("","div","stack split");
     pins.append(line("Locate physical pads","h2"));
     for (const [k,group] of current.groups.entries()) {
-      if (count>1) pins.append(line("Group "+(k+1),"small"));
+      if (count>1) {
+        const key = line("Group "+(k+1),"small");
+        key.style.color = groupColor(k+1);
+        pins.append(key);
+      }
       for (const i of group) {
         const duplicate = (current.terminals.get(i.terminal!)?.length??0)>1;
         const b = button(duplicate?location(i):label(i)+" · "+i.layers.join(" / "),
@@ -263,6 +299,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       search.value = net = cut = selected = "";
       isolated = pathOnly = false;
       hidden.clear();
+      get(".scene .legend")?.remove();
       list.replaceChildren(); details.replaceChildren(); controls.replaceChildren(); svg.replaceChildren();
       note.textContent = ""; message.hidden = true;
     }
@@ -275,13 +312,18 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       if (ticket.epoch!==epoch) return;
       if (!result.ok) throw Error(result.diagnostics[0].message);
       const board = result.snapshot.data.board!;
-      const next = inspectCopper(board,result.diagnostics);
+      const next = inspectCopper(board,result.diagnostics,result.snapshot.data.documents.get("board.kicad_pcb"));
+      // A user can open an action on the old drawing while this read is pending.
+      const menuFocused = popup.contains(document.activeElement);
+      dismiss(false);
+      if (menuFocused) svg.focus();
       const previous = graph;
       graph = next;
       let notice = "";
       if (previous) {
         const survive = (id:string)=>next.items.find(i=>i.id===id && i.source===id);
-        const target = survive(selected);
+        const survivor = survive(selected);
+        const target = survivor?.net ? survivor : undefined;
         const oldName = net;
         const removed = selected && !target;
         const changed = target?.net || (next.nets.has(net)?net:"");
@@ -289,12 +331,12 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         const keepPath = pathOnly;
         if (changed) {
           choose(changed);
-          if (survive(oldFrom)?.net===changed && survive(oldTo)?.net===changed) {
+          if (!removed && survive(oldFrom)?.net===changed && survive(oldTo)?.net===changed) {
             from = oldFrom; to = oldTo; pathOnly = keepPath;
           }
           selected = target?.id??"";
         } else {
-          net = selected = "";
+          net = selected = from = to = "";
           isolated = pathOnly = false;
         }
         if (removed || (oldName && !changed)) notice = "Selection removed · ";
@@ -335,6 +377,15 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         const index = options.indexOf(document.activeElement as HTMLButtonElement);
         const next = e.key==="Home"?0:e.key==="End"?-1:index+(e.key==="ArrowDown"?1:-1);
         options[(next+options.length)%options.length]!.focus();
+      }
+      return;
+    }
+    if (e.target===svg && (e.key==="ContextMenu" || (e.shiftKey && e.key==="F10"))) {
+      e.preventDefault();
+      const target = view.target();
+      if (target) {
+        const box = target.node.getBoundingClientRect();
+        menu(target.item,svg,box.x+box.width/2,box.y+box.height/2);
       }
       return;
     }
