@@ -1,0 +1,116 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { projectId, request } from "../contracts/index.ts";
+import { importProject } from "../kicad/index.ts";
+import { inspectCopper } from "./index.ts";
+
+async function read(body: string) {
+  const text = `(kicad_pcb (version 20240108)
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (2 "In2.Cu" signal) (31 "B.Cu" signal))
+    (net 1 "BUS") (net 2 "OTHER") ${body})`;
+  const result = await importProject(request(projectId("test"), 1, 1), "sample",
+    new Map([["sample.kicad_pcb", new TextEncoder().encode(text)]]));
+  assert.ok(result.ok, result.diagnostics[0]?.message);
+  return result.snapshot.data.board!;
+}
+const fp = (pads: string) => `(footprint "Lab:Contact" (property "Reference" "J7")
+  (property "Value" "Clock") (layer "F.Cu") (at 0 0) ${pads})`;
+const pad = (x: number, layer = "F.Cu", pin = 1, y = 0) =>
+  `(pad "${pin}" smd circle (at ${x} ${y}) (size 1 1) (layers "${layer}") (net 1))`;
+const via = '(via (at 4 0) (size 1) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1))';
+const line = (start: string, end: string, layer = "F.Cu", net = 1) =>
+  `(segment (start ${start}) (end ${end}) (width 0.2) (layer "${layer}") (net ${net}))`;
+
+test("cuts change the physical graph without merging repeated pins or changing assignments", async () => {
+  const board = await read(fp(pad(0) + pad(7, "B.Cu")) + via + line("0 0","4 0") + line("4 0","7 0","B.Cu"));
+  const before = structuredClone(board);
+  const graph = inspectCopper(board);
+  const bus = graph.nets.get("BUS")!;
+  const [a,b] = bus.pads;
+  const cut = bus.items.find(i => i.kind === "via")!.id;
+  assert.notEqual(a!.id,b!.id);
+  assert.equal(bus.terminals.size,1);
+  assert.equal(graph.search("j7.1")[0],bus);
+  assert.equal(graph.search("clock")[0],bus);
+  const path = bus.path(a!.id,b!.id)!;
+  assert.deepEqual(path.items.map(i=>i.kind), ["pad","track","via","track","pad"]);
+  assert.equal(path.trackMm,7);
+  const broken = bus.simulate([cut]);
+  assert.equal(broken.groups.length,2);
+  assert.equal(broken.path(a!.id,b!.id),undefined);
+  assert.deepEqual(broken.terminals,bus.terminals);
+  assert.deepEqual(broken.simulate([]).path(a!.id,b!.id),path);
+  assert.equal(bus.groups.length,1);
+  assert.deepEqual(board,before);
+});
+
+test("blind spans use stack order and leave coincident unplated layers separate", async () => {
+  const board = await read(fp(pad(4) + pad(4,"In1.Cu",2) + pad(4,"B.Cu",3)) +
+    via.replace("(via ", "(via blind ").replace("B.Cu","In2.Cu"));
+  const bus = inspectCopper(board).nets.get("BUS")!;
+  assert.deepEqual(bus.groups.map(g=>g.map(p=>p.pin)),[["1","2"],["3"]]);
+});
+
+test("a plated slot joins layers but its bore, NPTH and mask openings do not", async () => {
+  const slot = '(pad "4" thru_hole oval (at 4 0 90) (size 2 4) (drill oval 1 3) (layers "*.Cu") (net 1))';
+  const board = await read(fp(slot + pad(2,"B.Cu") + pad(6) +
+    pad(1,"F.Mask") + slot.replace("thru_hole","np_thru_hole")) + line("3.5 0","4.5 0"));
+  const bus = inspectCopper(board).nets.get("BUS")!;
+  assert.equal(bus.pads.length,3);
+  assert.equal(bus.groups.length,1);
+  assert.deepEqual(bus.islands.map(g=>g.length).sort(),[1,3]);
+});
+
+test("same-layer side contact at exactly one radius counts, a 1 nm gap does not", async () => {
+  for (const gap of [0,1]) {
+    const board = await read(fp(pad(0)+pad(5)) + line("0 0","4 0") +
+      line(`3 ${gap ? "0.200001" : "0.2"}`, "5 0.2") + line("0 0","5 0","F.Cu",2));
+    assert.equal(inspectCopper(board).nets.get("BUS")!.groups.length, gap ? 2 : 1);
+  }
+});
+
+const ring = (points: number[][], layer = "F.Cu") =>
+  `(filled_polygon (layer "${layer}") (pts ${points.map(([x,y])=>`(xy ${x} ${y})`).join(" ")}))`;
+const zone = (fills: string) => `(zone (net 1) (layers "F.Cu" "B.Cu") ${fills})`;
+
+test("stored fills bridge through a via, separate islands and voids stay isolated", async () => {
+  const front = ring([[-2,-2],[8,-2],[8,2],[2,2],[2,1],[3,1],[3,-1],[1,-1],[1,1],[2,1],[2,2],[-2,2]]);
+  const back = ring([[3,-2],[9,-2],[9,2],[3,2]],"B.Cu");
+  const island = ring([[11,-2],[13,-2],[13,2],[11,2]]);
+  const board = await read(fp(pad(0)+pad(2)+pad(7,"B.Cu")+pad(12)) + via + zone(front+back+island));
+  const bus = inspectCopper(board).nets.get("BUS")!;
+  const [a,hole,b,other] = bus.pads;
+  assert.equal(bus.groups.length,3);
+  assert.deepEqual(bus.path(a!.id,b!.id)!.items.map(x=>x.kind),["pad","pour","via","pour","pad"]);
+  assert.equal(bus.path(a!.id,hole!.id),undefined);
+  assert.equal(bus.path(a!.id,other!.id),undefined);
+  assert.equal(bus.path(a!.id,b!.id)!.trackMm,0);
+});
+
+test("keepouts, zone outlines, complex pads and pads with no net cannot bridge a gap", async () => {
+  const shape = ring([[-2,-2],[8,-2],[8,2],[-2,2]]);
+  const board = await read(fp(pad(0)+pad(2)+pad(1).replace("circle","custom") +
+    pad(1).replace("(net 1)","")) + zone("(keepout)"+shape) + zone(shape.replace("filled_polygon","polygon")));
+  const graph = inspectCopper(board);
+  assert.equal(graph.nets.get("BUS")!.groups.length,2);
+  assert.ok(graph.limited.has("BUS"));
+  assert.equal(graph.nets.has(""),false);
+});
+
+test("arcs take the sweep through mid, never connect along the chord", async () => {
+  const board = await read(fp(pad(-5)+pad(5)+pad(0)+pad(0,"F.Cu",2,-5)) +
+    '(arc (start -5 0) (mid 0 -5) (end 5 0) (width 0.2) (layer "F.Cu") (net 1))');
+  const bus = inspectCopper(board).nets.get("BUS")!;
+  const [a,b,c,d] = bus.pads;
+  assert.equal(bus.groups.length,2);
+  assert.equal(bus.path(a!.id,c!.id),undefined);
+  assert.ok(bus.path(b!.id,d!.id));
+  assert.ok(Math.abs(bus.path(a!.id,b!.id)!.trackMm-5*Math.PI)<1e-9);
+});
+
+test("rounded corners and rotated pad extents do not use bounding boxes", async () => {
+  const board = await read(fp('(pad "1" smd roundrect (at 0 0) (size 4 4) (roundrect_rratio 0.25) (layers "F.Cu") (net 1))' +
+    '(pad "2" smd rect (at 5 0 90) (size 1 6) (layers "F.Cu") (net 1))' +
+    pad(2.2,"F.Cu",3,2.2) + pad(5,"F.Cu",4,2)));
+  assert.deepEqual(inspectCopper(board).nets.get("BUS")!.groups.map(g=>g.length),[2,1,1]);
+});
