@@ -114,3 +114,24 @@ test("rounded corners and rotated pad extents do not use bounding boxes", async 
     pad(2.2,"F.Cu",3,2.2) + pad(5,"F.Cu",4,2)));
   assert.deepEqual(inspectCopper(board).nets.get("BUS")!.groups.map(g=>g.length),[2,1,1]);
 });
+
+test("offset rotates the copper flash about the drill anchor, as in native plots", async () => {
+  const board = await read(fp('(pad "1" thru_hole rect (at 10 10 90) (size 5 2) (drill 0.6 (offset 1 0)) (layers "*.Cu") (net 1))'
+    +pad(10,"B.Cu",2,6)+pad(10,"F.Cu",3,12.5)));
+  const bus = inspectCopper(board).nets.get("BUS")!;
+  const shifted = bus.pads[0]!;
+  assert.equal((shifted.shape.top+shifted.shape.bottom)/4e6,9);
+  assert.equal((shifted.bore!.top+shifted.bore!.bottom)/4e6,10);
+  assert.deepEqual(bus.groups.map(g=>g.length),[2,1]);
+});
+
+test("a stable UUID identifies one occurrence independent of enumeration", async () => {
+  const id = "1429479a-11b2-4cd6-9ec7-bf2fb1968b15";
+  const first = pad(0).replace("(at",`(uuid "${id}") (at`);
+  for (const pads of [first+pad(1),pad(1)+first]) {
+    const graph = inspectCopper(await read(fp(pads)));
+    const bus = graph.nets.get("BUS")!;
+    assert.equal(bus.pads.find(p=>p.source)?.id,"pad:board:"+id);
+    assert.throws(()=>bus.simulate([bus.pads[0]!.id]),/Cut/);
+  }
+});

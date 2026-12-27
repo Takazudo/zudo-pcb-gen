@@ -133,3 +133,12 @@ function inBore(s: Shape, hole?: Shape) {
 export function contact(a: Surface,b: Surface) {
   return intersects(a.shape,b.shape) && !inBore(a.shape,b.bore) && !inBore(b.shape,a.bore);
 }
+
+// The inside of a convex pad eroded by a drill radius is convex too.
+// Testing both slot endpoints is sufficient to bound the entire cutout.
+export function enclosed(s: Shape, bore: Shape) {
+  const gap = s.radius-bore.radius;
+  return bore.points.every(p=>gap>0
+    ? inside(p,s) || s.edges.some(e=>near(p,e,gap,true))
+    : inside(p,s) && !s.edges.some(e=>near(p,e,-gap)));
+}

@@ -1,6 +1,6 @@
 import type { Board } from "../kicad/index.ts";
 import type { Diagnostic, ObjectId } from "../contracts/index.ts";
-import { contact, disk, fill, rounded, trace, type Shape } from "./geometry.ts";
+import { contact, disk, enclosed, fill, rounded, trace, type Shape } from "./geometry.ts";
 
 export type Copper = {
   id: string;
@@ -22,12 +22,17 @@ function contacts(items: Copper[]): Contacts {
   const links = new Map<string,string[]>(items.map(i=>[i.id,[]]));
   const ordered = [...items].sort((a,b)=>a.shape.left-b.shape.left);
   let comparisons = 0;
+  let edgePairs = 0;
   for (const [index,a] of ordered.entries()) {
     for (let j=index+1;j<ordered.length;j++) {
       const b = ordered[j]!;
       if (a.shape.right < b.shape.left) break;
       if (++comparisons>2_000_000) throw Error("Too many overlapping copper objects");
-      if (!a.layers.some(l=>b.layers.includes(l)) || !contact(a,b)) continue;
+      if (!a.layers.some(l=>b.layers.includes(l)) ||
+          a.shape.top>b.shape.bottom || b.shape.top>a.shape.bottom) continue;
+      edgePairs += a.shape.edges.length*b.shape.edges.length;
+      if (edgePairs>50_000_000) throw Error("Copper intersections exceed inspection limits");
+      if (!contact(a,b)) continue;
       links.get(a.id)!.push(b.id);
       links.get(b.id)!.push(a.id);
     }
@@ -92,6 +97,7 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
   const limited = new Set<string>();
   const items: Copper[] = [];
   const ids = new Set<string>();
+  let edges = 0;
   const skipped = new Set(diagnostics.filter(d=>d.code==="kicad.pad").map(d=>d.origin?.span?.[0]));
   function omit(net: string, reason: string) {
     limited.add(net);
@@ -100,6 +106,8 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
   function add(item: Omit<Copper,"id">) {
     if (!item.layers.length || item.layers.some(l=>!layers.includes(l)))
       throw Error("Unknown copper layer");
+    edges += item.shape.edges.length;
+    if (ids.size>=20_000 || edges>150_000) throw Error("Copper object or edge budget exceeded");
     const id = item.kind==="pour" || !item.source ? "local:"+items.length : item.source;
     if (ids.has(id)) throw Error("Duplicate copper identity");
     ids.add(id);
@@ -129,15 +137,16 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
         omit(net,"Unknown corner radius omitted");
         continue;
       }
-      if (drill && (drill.width>=width || drill.height>=height)) {
+      const surface = rounded(centre,width,height,angle,Math.round(2*ratio*Math.min(width,height)),drill?.offset);
+      const bore = drill ? rounded(centre,drill.width,drill.height,angle,Math.min(drill.width,drill.height)) : undefined;
+      if (bore && !enclosed(surface,bore)) {
         omit(net,"Invalid annulus omitted");
         continue;
       }
       if (angle%90_000_000 || shape==="roundrect") warnings.add("Rotated or rounded geometry uses half-nm rounding");
       add({ source:pad.id, net, layers:copper, kind:"pad", pin, ref:fp.ref??"?", value:fp.value??"",
         terminal:pin ? JSON.stringify([fp.id??index,pin]) : "",
-        shape:rounded(centre,width,height,angle,Math.round(2*ratio*Math.min(width,height)),drill?.offset),
-        bore:drill ? rounded(centre,drill.width,drill.height,angle,Math.min(drill.width,drill.height)) : undefined });
+        shape:surface, bore });
     }
   }
   for (const t of board.traces) {
