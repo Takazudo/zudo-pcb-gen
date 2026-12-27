@@ -10,8 +10,8 @@
     ]}
   ],
   "footprints": [
-    {"id":"r-chip","libraryId":"Resistor_SMD:R_0603_1608Metric","pads":["1","2"]},
-    {"id":"c-chip","libraryId":"Capacitor_SMD:C_0603_1608Metric","pads":["1","2"]}
+    {"id":"r-chip","libraryId":"ZudoSynthetic:R_Narrow","pads":["1","2"]},
+    {"id":"c-chip","libraryId":"ZudoSynthetic:C_Narrow","pads":["1","2"]}
   ],
   "components": [
     {"id":"bleed","ref":"R8","symbol":"resistor","footprint":"r-chip","value":"47k"},

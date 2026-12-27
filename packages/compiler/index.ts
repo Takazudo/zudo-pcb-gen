@@ -4,6 +4,7 @@ import {
 import {
   nm, nmToMm, objectId, type Generated, type ObjectId, type Request, type Result, type SourceId,
 } from "../contracts/index.ts";
+import { footprintFiles } from "./footprints.ts";
 
 export type Output = Readonly<{ name: string; text: string; evidence: Generated }>;
 export type Compilation = Readonly<{
@@ -118,6 +119,8 @@ export async function compileCircuit(ticket: Request, bytes: Uint8Array, source?
   if (!input.ok) return input;
   const { snapshot } = input;
   const circuit = snapshot.data;
+  const footprints = footprintFiles(circuit, snapshot.origins[0]!);
+  if (!footprints.ok) return { ok: false, request: ticket, diagnostics: [footprints.error] };
   const keys = await identities(circuit);
   const lookup = new Map(keys.map(({ id, uuid }) => [id, uuid]));
   if (lookup.size !== keys.length || new Set(lookup.values()).size !== keys.length) {
@@ -129,16 +132,21 @@ export async function compileCircuit(ticket: Request, bytes: Uint8Array, source?
   const optionsHash = await sha256(encode(JSON.stringify({ format, paper: "A4", columns: 4 })));
   async function file(name: string, text: string): Promise<Output> {
     return { name, text, evidence: {
-      input: snapshot.revision, producer: "zudo-pcb-gen", version: "1.0.0",
-      optionsHash, outputHash: await sha256(encode(text)), mediaType: "text/plain;charset=utf-8",
+      input: snapshot.revision, producer: "zudo-pcb-gen", version: "1.1.0",
+      optionsHash, outputHash: await sha256(encode(text)),
+      mediaType: name.endsWith(".kicad_pro") ? "application/json" : "text/plain;charset=utf-8",
     } };
   }
   const files = await Promise.all([
     file(circuit.project + ".kicad_sch", schematic(circuit, key => lookup.get(objectId(key))!)),
     file("Circuit.kicad_sym", `(kicad_symbol_lib ${header}\n  ${circuit.symbols.map(s => definition(s, false)).join("\n  ")})\n`),
     file("sym-lib-table", '(sym_lib_table (version 7) (lib (name "Circuit")(type "KiCad")(uri "${KIPRJMOD}/Circuit.kicad_sym")(options "")(descr "Generated circuit symbols")))\n'),
+    // The matching project activates project-local libraries. Retain default rules.
+    file(circuit.project + ".kicad_pro", "{}\n"),
+    file("fp-lib-table", footprints.table),
+    ...footprints.modules.map(({ name, text }) => file(name, text)),
   ]);
-  return { ok: true, diagnostics: [], snapshot: {
+  return { ok: true, diagnostics: footprints.diagnostics, snapshot: {
     ...snapshot, data: { circuit, identities: keys, files },
   } };
 }

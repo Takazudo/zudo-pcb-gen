@@ -9,8 +9,8 @@
     {"id":"point", "kind":"testpoint", "pins":[{"id":"tip","number":"1","type":"passive"}]}
   ],
   "footprints": [
-    {"id":"chip","libraryId":"Resistor_SMD:R_0805_2012Metric","pads":["1","2"]},
-    {"id":"probe","libraryId":"TestPoint:TestPoint_Pad_D1.0mm","pads":["1"]}
+    {"id":"chip","libraryId":"ZudoSynthetic:R_Wide","pads":["1","2"]},
+    {"id":"probe","libraryId":"ZudoSynthetic:TestPad","pads":["1"]}
   ],
   "components": [
     {"id":"upper","ref":"R1","symbol":"res","footprint":"chip","value":"10k"},

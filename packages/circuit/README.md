@@ -17,8 +17,10 @@ an ID for a different object.
 1. Use string version `"1"` and a project ID that matches the request.
 2. Define one or more symbols. A test point has passive pin 1. A resistor
    or unpolarized capacitor has passive pins 1 and 2. Pin numbers are strings.
-3. Declare library footprint IDs and their expected pad numbers. Each pin
-   maps to the pad of the same number. This is a logical declaration only.
+3. Keep the logical footprint `id` when changing its `libraryId`. Each pin
+   maps to the pad of the same number. The reader checks declarations.
+   Compilation also checks the [supported library members](../compiler/README.md#footprint-resolution).
+   Select `ZudoSynthetic` members explicitly for standalone examples.
 4. Associate a unique numbered reference, value, symbol and footprint with
    each component. Use TP, R and C respectively. For example, change the
    divider's upper resistor value to `"47k"` and keep its ID `"upper"`.
