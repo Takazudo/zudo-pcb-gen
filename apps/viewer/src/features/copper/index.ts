@@ -20,6 +20,7 @@ function line(text:string,tag="div",cls="") {
 }
 
 export function openCopper(onProbe?: (item:Copper)=>void) {
+  if (document.querySelector("dialog.copper[open]")) return;
   const opener = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "copper";
@@ -157,6 +158,20 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     const wasCutAction = active===details.querySelector(".cut-action") && !!active;
     const focused = active && dialog.contains(active) && active!==search && active!==svg ?
       active.getAttribute("aria-label")??active.getAttribute("title") : null;
+    // Rebuilding controls can drop focus even when there is no net to inspect.
+    renderBoard(graph);
+    if (focused && !active?.isConnected) {
+      const replacement = [...dialog.querySelectorAll<HTMLElement>("button:enabled,select:enabled")].find(b=>
+        (b.getAttribute("aria-label")??b.title)===focused);
+      const cutButton = wasCutAction ? details.querySelector<HTMLButtonElement>(".cut-action") : null;
+      (replacement??cutButton)?.focus({preventScroll:true});
+    }
+    keepFocus();
+  }
+  function keepFocus() {
+    if (dialog.open && !dialog.contains(document.activeElement)) svg.focus({preventScroll:true});
+  }
+  function renderBoard(graph:Inspection) {
     const base = graph.nets.get(net);
     const removed = graph.items.find(i=>i.id===cut);
     const current = removed?.net===net ? base?.simulate([cut]) : base;
@@ -179,7 +194,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     const isolate = button("Isolate",()=>{ isolated=!isolated; render(); },isolated);
     isolate.disabled = !current;
     get(".scene .legend")?.remove();
-    controls.replaceChildren(isolate,button("−",()=>view.scale(.8)),button("Fit",()=>view.fit(graph!.items)),
+    controls.replaceChildren(isolate,button("−",()=>view.scale(.8)),button("Fit",()=>view.fit(graph.items)),
       button("+",()=>view.scale(1.25)),...graph.layers.map(layer=>{
         const b = button(layer,()=>{
           if (hidden.has(layer)) hidden.delete(layer); else hidden.add(layer);
@@ -283,11 +298,6 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       }
     }
     details.append(pins);
-    if (focused && !active?.isConnected) {
-      const replacement = [...dialog.querySelectorAll<HTMLElement>("button,select")].find(b=>
-        (b.getAttribute("aria-label")??b.title)===focused);
-      (replacement??(wasCutAction?summary.querySelector("button"):null)??svg).focus({preventScroll:true});
-    }
   }
 
   async function load(file?:File, reloading=false) {
@@ -304,6 +314,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       note.textContent = ""; message.hidden = true;
     }
     refresh.disabled = !file;
+    keepFocus();
     status.textContent = reloading?"Refreshing…":"Loading…";
     try {
       if (file && file.size>4*1024*1024) throw Error("Board exceeds 4 MiB");

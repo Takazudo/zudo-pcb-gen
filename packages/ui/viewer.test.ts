@@ -198,6 +198,24 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
   assert.equal(await svg.evaluate(e=>e.getBoundingClientRect().left===0),page.viewportSize()!.width<=820);
   await shot("copper");
+  const checkFocus = [390,1440].includes(page.viewportSize()!.width);
+  if (checkFocus) {
+    await button("J1.1 · F.Cu").click();
+    await button("Fit").click();
+    await button("F.Cu").click();
+    assert.equal(await svg.locator("[data-selected]").count(),0);
+    await svg.focus();
+    await press("Shift+F10");
+    await dialog.getByRole("menuitem",{name:"Inspect net"}).waitFor();
+    await shot("copper-fallback");
+    await press("Escape");
+    assert.ok(await focused(svg));
+    await press("Shift+F10");
+    await press("Enter");
+    assert.match(await svg.locator("[data-selected] title").textContent()??"",/^GATE · Track · B\.Cu/);
+    assert.equal(await button("F.Cu").getAttribute("aria-pressed"),"false");
+    await button("F.Cu").click();
+  }
   await button("B.Cu").click();
   await page.locator("#viewer").evaluate(root=>{
     root.addEventListener("copper-probe",event=>{
@@ -263,6 +281,44 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   await dialog.getByText(/^linked.kicad_pcb/).waitFor();
   assert.equal(await camera(),position);
   assert.equal(await button("J1.2 · F.Cu").getAttribute("aria-pressed"),"true");
+  if (checkFocus) {
+    // Remove the active assignment while focus is on its soon-to-expire pad.
+    await page.evaluate(()=>{
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function() {
+        File.prototype.arrayBuffer = read;
+        return new Promise<ArrayBuffer>(resolve=>{
+          window.addEventListener("finish-refresh",()=>{
+            const board = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) '+
+              '(segment (start 1 1) (end 9 1) (layer "F.Cu") (width 0.25)))';
+            resolve(new TextEncoder().encode(board).buffer);
+          },{once:true});
+        });
+      };
+    });
+    await button("Refresh").click();
+    await button("J1.2 · F.Cu").focus();
+    await page.evaluate(()=>window.dispatchEvent(new Event("finish-refresh")));
+    await dialog.getByText(/^Selection removed/).waitFor();
+    assert.ok(await focused(svg));
+    const modalOnly = async ()=>{
+      await press("2");
+      await press("c");
+      assert.equal(await page.locator("nav [aria-pressed=true]").innerText(),"Board");
+      assert.equal(await page.locator("dialog.copper[open]").count(),1);
+    };
+    await modalOnly();
+    await button("F.Cu").focus();
+    await press("Enter");
+    assert.ok(await focused(button("F.Cu")));
+    await modalOnly();
+    // Exercise the shell guard separately from the dialog's key handler.
+    await page.evaluate(()=>{
+      document.dispatchEvent(new KeyboardEvent("keydown",{key:"2"}));
+      document.querySelector<HTMLButtonElement>('nav [aria-haspopup="dialog"]')!.click();
+    });
+    await modalOnly();
+  }
   await press("Escape");
   await closed(trigger);
   assert.equal(await page.locator("#details h3").innerText(),"PULSE");

@@ -77,34 +77,42 @@ had two fixture library warnings. The inspector connects the control and
 reports the chamfered variant as incomplete. This comparison concerns
 only the synthetic corner contact.
 
-## Viewer handoff
+## Inspect a board
 
-The entry in apps/viewer/src/features/copper/index.ts exports openCopper().
-Call it from the shared command dispatcher with a focused opener. An optional
-callback receives the selected physical object for host cross-probing.
-The modal pairs a logical assignment list and physical pad groups with a
-layered drawing. Open PCB reads a single local KiCad board up to 4 MiB.
-Refresh rereads that file snapshot. Reopen to choose new bytes. A failed
-refresh retains the last good view marked stale. A fresh open clears state.
-A successful refresh dismisses old menus, clears the simulated cut and
-drops selections that lose their assignment. No file watching.
+In the [production viewer](../../apps/viewer/README.md), choose **Copper**
+in the view bar, select **Copper inspector** from the application menu or
+press **C** outside a text field. Both `/` and `/offline.html` use the same
+command. The inspector opens on a synthetic example. **Open PCB** reads a
+local KiCad board up to 4 MiB. **Refresh** rereads that file snapshot.
+Reopen to choose new bytes. There is no filesystem watcher.
 
-The existing v1 drawing is illustrative. It supplies no physical geometry.
-Until the shared owner connects the command and reviews the asset inventory,
-run the disposable integration harness from the repository root.
+The inspector links board assignments, physical pad groups and the layered
+drawing. Selecting a physical object sends a momentary `copper-probe` event
+on `#viewer`. Its ID belongs to this board. The separate JSON illustration
+retains its own selection and camera.
+
+A failed refresh keeps the last valid drawing marked stale. A successful
+refresh dismisses old menus, clears the simulated cut and drops selections
+that lost their assignment. If the focused control disappears, focus returns
+to the drawing. Shift+F10 there targets the rendered selection or the first
+rendered active object when the selection is hidden. Escape returns from the
+menu to its opener before closing the inspector.
+
+## Verification
+
+From the repository root, run the browser suites separately. The second
+command verifies the production asset inventory and exercises the disposable
+feature harness as well as the built SPA and offline document. The third
+requires Playwright WebKit and its runtime dependencies.
 
 ```sh
 npm ci --ignore-scripts
-npm run check
-node --test packages/connectivity/index.test.ts
-CHROME_BIN="$(command -v chromium)" VIEWER_SHOTS=1 node --test packages/connectivity/viewer.test.ts
+CHROME_BIN="$(command -v chromium)" npm run verify
+VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node --test packages/ui/viewer.test.ts
 ```
 
-The harness builds a temporary ZFB shell with a Copper button. It exercises
-the root and offline document at 390, 819, 820, 821, 822 and 1440 pixels.
-Set VIEWER_WEBKIT=1 for Playwright WebKit. Captures stay in ignored
-test-results/copper. The production command, updated asset hashes and a
-separate visual review are still integration gates.
+The production tests cover 390, 819, 820, 821, 822 and 1440 pixels. Set
+`VIEWER_SHOTS=1` for local screenshots in ignored `test-results`.
 
 The example is an original synthetic breakout. GATE branches to a monitor.
 Trace J1.1 to J2.1, isolate the path and simulate removing its via. Restore

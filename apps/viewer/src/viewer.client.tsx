@@ -284,7 +284,7 @@ document.addEventListener("contextmenu", event => {
 });
 window.addEventListener("resize", () => dismiss());
 document.addEventListener("keydown", e => {
-  if (help.open || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (document.querySelector("dialog[open]") || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
   if (!popup.hidden) {
     const entries = [...popup.querySelectorAll("button")];
     const index = entries.findIndex(b => b === document.activeElement);

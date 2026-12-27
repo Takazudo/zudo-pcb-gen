@@ -111,7 +111,9 @@ export function drawing(svg: SVGSVGElement) {
       if (i.net) {
         g.dataset.part = i.kind;
         if (group) g.dataset.group = String(group);
-        if (i.id===selected || (!selected && !keyboardTarget && active(i))) keyboardTarget = {item:i,node:g};
+        // The selection can survive a layer toggle without being painted.
+        // Keep the first rendered active item unless the selection itself appears.
+        if (i.id===selected || (!keyboardTarget && active(i))) keyboardTarget = {item:i,node:g};
         if (i.id===selected) g.dataset.selected = "true";
         g.onclick = () => { if (!moved) pick(i); };
         g.oncontextmenu = event => { event.preventDefault(); pick(i,event); };
