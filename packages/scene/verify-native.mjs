@@ -39,10 +39,12 @@ try {
     .replace("(start 10 20) (end 50 44)","(start 1 -5) (end 3 -2)") + ")";
   writeFileSync(join(work,"marker.kicad_pcb"),marker);
   cli("pcb","export","step","--board-only","--user-origin","0x0mm","-o","marker.step","marker.kicad_pcb");
-  writeFileSync(join(work,"parts.kicad_pcb"),source.replaceAll("marker.step",join(work,"marker.step")));
+  const configured=source.replaceAll("offset (xyz 0 0 0)","offset (xyz 1 -2 0.5)")
+    .replaceAll("rotate (xyz 0 0 0)","rotate (xyz 0 0 90)");
+  writeFileSync(join(work,"parts.kicad_pcb"),configured.replaceAll("marker.step",join(work,"marker.step")));
   cli("pcb","export","glb","--user-origin","10x20mm","-o","parts.glb","parts.kicad_pcb");
   const parts = glb("parts.glb");
-  const scene = await readScene(Buffer.from(source),new Map([["marker.step",[{min:[1,2,0],max:[3,5,4]}]]]));
+  const scene = await readScene(Buffer.from(configured),new Map([["marker.step",[{min:[1,2,0],max:[3,5,4]}]]]));
   for (const model of scene.models) {
     const node = parts.nodes.find(n=>n.name===model.ref);
     const [a,b,c,d] = node.rotation ?? [0,0,0,1];

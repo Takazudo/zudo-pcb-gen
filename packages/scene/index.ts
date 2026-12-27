@@ -95,12 +95,19 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
     bounds[3]=Math.max(bounds[3],y);
   }
   if (outline.length<3 || bounds[0]>=bounds[2] || bounds[1]>=bounds[3]) throw Error("Degenerate board outline");
+  const area = outline.reduce((sum,[x,y],i)=>{
+    const [u,v] = outline.at(i-1)!;
+    return sum + (x-bounds[0])*(v-bounds[1]) - (y-bounds[1])*(u-bounds[0]);
+  },0);
+  if (!area) throw Error("Degenerate board outline");
   const thickness = board.thickness ? mm(board.thickness) : 1.6;
   const holes:Aperture[] = [];
   const pads:{shape:string; size:Aperture; side:Side; net:string; open:boolean}[] = [];
   const models:ReturnType<typeof body>[] = [];
   const warnings = new Set<string>();
   if (!board.thickness) warnings.add("Thickness assumed");
+  if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
+  if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
   const footprints = children(root,"footprint");
   const sides = [1,-1] as const;
   board.footprints.forEach((fp,index)=>{
@@ -117,6 +124,7 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
     if (sources.length) sources.forEach(add);
     else if (!fp.models.length && fp.pads.some(p=>p.type!=="np_thru_hole")) add();
     for (const p of fp.pads) {
+      if (!["circle","oval","rect","roundrect"].includes(p.shape)) warnings.add("Complex pads simplified");
       const angle = mm(p.angle);
       const [x,y] = xy(p.centre);
       if (p.drill) holes.push([x,y,mm(p.drill.width),mm(p.drill.height),angle]);

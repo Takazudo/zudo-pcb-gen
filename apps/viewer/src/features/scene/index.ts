@@ -1,0 +1,150 @@
+import { readScene, type Manifest, type Scene } from "../../../../../packages/scene/index.ts";
+import { home, paint } from "./render.ts";
+
+export function sceneView(manifest?:Manifest) {
+  let scene:Scene|undefined, revision=0, camera=home(), parts=true, mask=true;
+  let selected:string|undefined;
+  const panel=document.createElement("div");
+  panel.style.cssText="display:grid;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(8rem,1fr) auto;overflow:auto";
+  const controls=document.createElement("div");
+  controls.style.cssText="display:flex;gap:var(--gap);flex-wrap:wrap;padding:var(--gap);justify-content:center";
+  const status=document.createElement("div");
+  status.setAttribute("role","status");
+  status.style.cssText="padding:var(--gap) var(--inset);overflow-wrap:anywhere;color:var(--muted);font-size:.8rem;background:var(--panel)";
+  const canvas=document.createElement("canvas");
+  canvas.tabIndex=0;
+  canvas.style.cssText="width:100%;height:100%;min-height:0;min-width:0;touch-action:none;cursor:grab";
+  canvas.setAttribute("aria-label","3D board · Drag or arrows to orbit, Shift to pan, + and − to zoom, 0 to fit");
+  const context=canvas.getContext("2d");
+  const file=document.createElement("input");
+  file.type="file";
+  file.accept=".kicad_pcb";
+  file.hidden=true;
+  const summary=document.createElement("div");
+  const highlight=document.createElement("select");
+  highlight.setAttribute("aria-label","Highlight PCB net");
+  highlight.style.cssText="min-width:0;max-width:10rem;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:5px;font:inherit";
+  highlight.hidden=true;
+  highlight.onchange=()=>{selected=highlight.value||undefined;redraw();};
+  controls.append(highlight);
+  panel.append(controls,canvas,status);
+  const redraw=()=>{
+    if (scene && context) paint(context,scene,camera,parts,mask,selected);
+  };
+  const observer=new ResizeObserver(redraw);
+  function button(label:string,action:()=>void) {
+    const element=document.createElement("button");
+    element.textContent=label;
+    element.onclick=()=>{action();redraw();};
+    controls.append(element);
+    return element;
+  }
+  const open=button("Open PCB",()=>file.click());
+  controls.append(file);
+  const zoom=(factor:number)=>{camera.zoom=Math.max(.25,Math.min(10,camera.zoom*factor));};
+  const fit=()=>{camera=home();};
+  button("Front",()=>{camera.tilt=0;camera.yaw=0;});
+  button("Rear",()=>{camera.tilt=180;camera.yaw=0;});
+  button("−",()=>zoom(.8)).setAttribute("aria-label","Zoom out 3D");
+  button("+",()=>zoom(1.25)).setAttribute("aria-label","Zoom in 3D");
+  button("Fit",fit);
+  const bodies=button("Parts",()=>{parts=!parts;states();});
+  const coating=button("Mask",()=>{mask=!mask;states();});
+  const toggles=document.createElement("div");
+  toggles.style.cssText="display:flex;gap:var(--gap)";
+  toggles.append(bodies,coating);
+  controls.append(toggles);
+  function states() {
+    bodies.setAttribute("aria-pressed",String(parts));
+    coating.setAttribute("aria-pressed",String(mask));
+    for (const item of controls.querySelectorAll("button")) item.disabled=item!==open && !scene;
+    open.disabled=!context;
+  }
+  states();
+  const message=document.createElement("div");
+  message.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+  const dimensionsLabel=document.createElement("div");
+  message.textContent="3D unavailable";
+  summary.textContent=context?"Open a local KiCad board to inspect it separately.":"Canvas rendering is disabled.";
+  status.append(message,dimensionsLabel,summary);
+  async function load(blob:Blob,label:string,net?:string) {
+    const token=++revision;
+    message.title=message.textContent="Loading board…";
+    try {
+      if (blob.size>16*1024*1024) throw Error("Preview limit is 16 MiB");
+      const next=await readScene(new Uint8Array(await blob.arrayBuffer()),manifest);
+      if (token!==revision) return;
+      scene=next;
+      const names=new Set([...scene.pads,...scene.traces,...scene.zones].map(item=>item.net).filter(Boolean));
+      highlight.replaceChildren(new Option("All PCB nets",""));
+      for (const name of names) highlight.add(new Option(name,name));
+      highlight.hidden=!names.size;
+      const cleared=selected && !net;
+      selected=net && names.has(net)?net:undefined;
+      highlight.value=selected??"";
+      const [x,y,u,v]=scene.bounds;
+      const dimensions=[u-x,v-y,scene.thickness].map(n=>Number(n.toFixed(6))).join(" × ");
+      message.title=message.textContent=label;
+      dimensionsLabel.textContent=dimensions+" mm · "+scene.holes.length+" drills";
+      summary.textContent=["Approximate · nominal stack, mask, outer copper, line silk and bodies. Seating unknown.",...scene.warnings,cleared?"Highlight cleared on reopen.":""].join(" ");
+      states();
+      redraw();
+    } catch (error) {
+      if (token!==revision) return;
+      message.title=message.textContent=(scene?"Stale · ":"3D unavailable · ")+(error instanceof Error?error.message:"Cannot read board");
+    }
+  }
+  file.onchange=()=>{
+    const board=file.files?.[0];
+    file.value="";
+    if (board) void load(board,board.name);
+  };
+  function move(dx:number,dy:number,pan:boolean) {
+    if (pan) {camera.x+=dx;camera.y+=dy;}
+    else {
+      camera.yaw+=dx*.5;
+      camera.tilt=Math.min(180,Math.max(0,camera.tilt+dy*.5));
+      if (camera.tilt===90) camera.tilt+=dy<0?-.01:.01;
+    }
+    redraw();
+  }
+  panel.onpointerdown=e=>e.stopPropagation();
+  canvas.oncontextmenu=e=>e.preventDefault();
+  canvas.onpointerdown=e=>{
+    if ((e.button!==0 && e.button!==2) || !e.isPrimary) return;
+    canvas.focus();
+    canvas.setPointerCapture(e.pointerId);
+    let x=e.clientX,y=e.clientY;
+    canvas.onpointermove=event=>{
+      if (event.pointerId!==e.pointerId) return;
+      move(event.clientX-x,event.clientY-y,e.shiftKey || e.button===2);
+      x=event.clientX;y=event.clientY;
+    };
+    canvas.onlostpointercapture=()=>{canvas.onpointermove=null;};
+  };
+  panel.onwheel=e=>{
+    e.stopPropagation();
+    if (e.target!==canvas || e.ctrlKey) return;
+    e.preventDefault();
+    zoom(e.deltaY<0?1.25:.8);
+    redraw();
+  };
+  panel.onkeydown=e=>{
+    if (e.target===highlight && e.key!=="Escape") {e.stopPropagation();return;}
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.startsWith("Arrow")) move(e.key==="ArrowLeft"?-20:e.key==="ArrowRight"?20:0,
+      e.key==="ArrowUp"?-20:e.key==="ArrowDown"?20:0,e.shiftKey);
+    else if (e.key==="+" || e.key==="=") zoom(1.25);
+    else if (e.key==="-") zoom(.8);
+    else if (e.key==="0") fit();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    redraw();
+  };
+  return {
+    load,
+    mount(stage:HTMLElement) {stage.append(panel);observer.observe(canvas);redraw();},
+    detach() {observer.disconnect();panel.remove();},
+  };
+}

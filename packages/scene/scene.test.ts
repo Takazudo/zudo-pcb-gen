@@ -30,3 +30,28 @@ test("approved asymmetric body uses the footprint origin and turns over on the r
 test("unsupported edges do not silently produce rectangular stock", async () => {
   await assert.rejects(read(board.replace("gr_rect","gr_line")),/outline/);
 });
+
+test("a shuffled closed outline uses connectivity rather than source order", async () => {
+  const lines = [
+    [50,44,50,20],[10,20,10,44],[50,20,10,20],[10,44,50,44],
+  ].map(([x,y,u,v])=>`(gr_line (start ${x} ${y}) (end ${u} ${v}) (layer "Edge.Cuts"))`);
+  const polygon = board.replace(/\(gr_rect .*/,lines.join("\n"));
+  const scene = await read(polygon);
+  assert.deepEqual(scene.outline,[[50,44],[50,20],[10,20],[10,44]]);
+  await assert.rejects(read(polygon.replace(lines[1]!,"")),/outline/);
+});
+
+test("model-local scale, clockwise rotation and offset precede the rear flip", async () => {
+  const source = board.replaceAll("scale (xyz 1 1 1)","scale (xyz 2 1 1)")
+    .replaceAll("rotate (xyz 0 0 0)","rotate (xyz 0 0 90)")
+    .replaceAll("offset (xyz 0 0 0)","offset (xyz 1 -2 0.5)");
+  const {models} = await read(source,new Map([["marker.step",[{min:[1,2,0],max:[3,5,4]}]]]));
+  assert.deepEqual(models.map(m=>m.vertices[0]),[[21,32,2.5],[36,33,-0.5]]);
+});
+
+test("invalid input and absent thickness are distinct", async () => {
+  await assert.rejects(read("broken"),/Invalid/);
+  const scene = await read(board.replace("(thickness 2)",""));
+  assert.equal(scene.thickness,1.6);
+  assert.ok(scene.warnings.includes("Thickness assumed"));
+});
