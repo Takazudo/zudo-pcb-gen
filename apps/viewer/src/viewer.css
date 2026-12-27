@@ -83,3 +83,6 @@ dialog::backdrop { background:#04090fc9 }
   button { padding-inline:.5rem }
   nav { justify-content:center }
 }
+
+#workspace.scene { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) }
+#workspace.scene aside { display:none }

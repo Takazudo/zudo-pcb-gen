@@ -25,17 +25,22 @@ vias and board-level line silk are shown. No mask expansion, silk text,
 footprint graphics or internal stack reconstruction. Arc tracks use two
 chords. This preview cannot establish assembly clearance or fabrication safety.
 
-## Shared shell handoff for #13
+## Inspect a board
 
-Import `sceneView` from `./features/scene/index.ts` in the viewer client.
-Create `const preview = sceneView()` once. Call `preview.detach()` before
-replacing the stage children and `return preview.mount(stage)` in the 3D
-branch. The existing display snapshot has no physical geometry. Open PCB reads
-a separate KiCad file with its own net selector. A host with verified identity
-can instead call `preview.load(blob, label, selectedNetName)` and supply its
-approved manifest to the constructor. Do not imply that unrelated snapshot
-nets correspond. Update the reviewed viewer asset inventory and recheck both
-routes when integrating. The current production shell is unchanged.
+Choose **3D** or press **3**, then use **Open PCB** on the toolbar or application
+menu. Try `packages/scene/fixtures/prism.kicad_pcb` and highlight **Lamp**.
+The full stage shows the separately opened PCB. The JSON snapshot and copper
+inspector have independent identities, even when names match. Returning to
+Board restores its selection and camera. Returning to 3D restores the PCB,
+camera, mask, parts and highlight. A successful file reopen clears the
+highlight because a file picker cannot establish continuity. Invalid reads
+retain the last drawing and highlight with a stale warning.
+
+Drag or press arrows to orbit. Hold Shift to pan. Use + and − to zoom, 0 to
+fit and / to focus the PCB net list when available. Escape closes an overlay
+first, then clears only the PCB highlight and returns focus to the canvas.
+A host with verified identity can pass an approved manifest to `sceneView`
+and call `preview.load(blob, label, selectedNetName)`.
 
 ## Verification
 
@@ -47,14 +52,14 @@ routes when integrating. The current production shell is unchanged.
   Z allows 0.1 mm for this fixture's omitted coating and copper. KiCad 10.0.9
   exported a 1.91 mm substrate for the nominal 2 mm stack.
 - Run `CHROME_BIN=/path/to/chromium node packages/scene/verify-viewer.mjs`
-  under the local heavy guard. The test applies the proposed handoff to a
-  disposable copy of the real ZFB shell and serves its built offline document
-  at localhost via intercepted requests. It checks the 390, 819, 820, 821, 822
-  and 1440 px layouts, keyboard and pointer controls, net highlighting,
-  unavailable/invalid/stale/recovered states and menu focus. Set VIEWER_SHOTS=1
-  for local synthetic captures. Independent review and shared-route acceptance
-  are separate gates.
-
+  under the local heavy guard. This runs the shared production viewer suite
+  filtered to 3D. It builds and checks the asset inventory, then serves the
+  actual SPA and standalone document via intercepted localhost requests.
+  It checks widths 390, 819, 820, 821, 822 and 1440, keyboard and pointer
+  controls, identity, focus, highlighting, stale recovery and camera retention.
+  Set `VIEWER_SHOTS=1` for synthetic captures. Run again with `VIEWER_WEBKIT=1`
+  and an installed Playwright WebKit runtime. Run the engines sequentially
+  since both build in the same output directory.
 
 ## Review follow-up
 
@@ -69,9 +74,3 @@ avoid drill openings, line silk and other labels. Small translucent amber
 placeholders can still overlap openings. Toggle Parts off for bare stock.
 Pointer events reach document-level menu dismissal. The scene suspends the
 stage drag handler while mounted and restores it on detach.
-
-Serial integration still needs the shell owner to distinguish the independent
-PCB selector from the JSON snapshot title, nets and inspector, and to reconcile
-Escape, highlight clearing and focus return across view changes. Verify these
-in the actual shared routes after integration. The disposable test covers
-outside clicks, native button focus return, stale recovery and drag isolation.

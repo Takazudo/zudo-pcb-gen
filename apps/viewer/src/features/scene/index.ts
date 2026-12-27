@@ -3,7 +3,7 @@ import { home, paint } from "./render.ts";
 
 export function sceneView(manifest?:Manifest) {
   let scene:Scene|undefined, revision=0, camera=home(), parts=true, mask=true;
-  let selected:string|undefined;
+  let selected:string|undefined, source="";
   const panel=document.createElement("div");
   panel.style.cssText="display:grid;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(8rem,1fr) auto;overflow:auto";
   const controls=document.createElement("div");
@@ -78,20 +78,22 @@ export function sceneView(manifest?:Manifest) {
       const names=new Set([...scene.pads,...scene.traces,...scene.zones].map(item=>item.net).filter(Boolean));
       highlight.replaceChildren(new Option("All PCB nets",""));
       for (const name of names) highlight.add(new Option(name,name));
+      if (!names.size && document.activeElement===highlight) canvas.focus();
       highlight.hidden=!names.size;
       const cleared=selected && !net;
       selected=net && names.has(net)?net:undefined;
       highlight.value=selected??"";
       const [x,y,u,v]=scene.bounds;
       const dimensions=[u-x,v-y,scene.thickness].map(n=>Number(n.toFixed(6))).join(" × ");
-      message.title=message.textContent=label;
+      source=label;
+      message.title=message.textContent=source;
       dimensionsLabel.textContent=dimensions+" mm · "+scene.holes.length+" drills";
       summary.textContent=["Approximate · nominal stack, mask, outer copper, line silk and bodies. Seating unknown.",...scene.warnings,cleared?"Highlight cleared on reopen.":""].join(" ");
       states();
       redraw();
     } catch (error) {
       if (token!==revision) return;
-      message.title=message.textContent=(scene?"Stale · ":"3D unavailable · ")+(error instanceof Error?error.message:"Cannot read board");
+      message.title=message.textContent=(scene?"Stale · ":"3D unavailable · ")+(error instanceof Error?error.message:"Cannot read board")+(scene?" · Showing "+source:"");
     }
   }
   file.onchange=()=>{
@@ -130,21 +132,37 @@ export function sceneView(manifest?:Manifest) {
     zoom(e.deltaY<0?1.25:.8);
     redraw();
   };
-  panel.onkeydown=e=>{
-    if (e.target===highlight && e.key!=="Escape") {e.stopPropagation();return;}
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  function handleKey(e:KeyboardEvent) {
+    if (e.key==="Escape") {
+      e.preventDefault();
+      selected=undefined;
+      highlight.value="";
+      canvas.focus();
+      redraw();
+      return true;
+    }
+    // Leave native option navigation and typeahead to the selector.
+    if (e.target===highlight) return true;
+    if (e.key==="/") {
+      e.preventDefault();
+      (highlight.hidden?open:highlight).focus();
+      return true;
+    }
     if (e.key.startsWith("Arrow")) move(e.key==="ArrowLeft"?-20:e.key==="ArrowRight"?20:0,
       e.key==="ArrowUp"?-20:e.key==="ArrowDown"?20:0,e.shiftKey);
     else if (e.key==="+" || e.key==="=") zoom(1.25);
     else if (e.key==="-") zoom(.8);
     else if (e.key==="0") fit();
-    else return;
+    else return false;
     e.preventDefault();
-    e.stopPropagation();
     redraw();
-  };
+    return true;
+  }
   return {
     load,
+    handleKey,
+    open:()=>open.click(),
+    focus:()=>canvas.focus({preventScroll:true}),
     mount(stage:HTMLElement) {
       releaseStage?.();
       const drag = stage.onpointerdown;

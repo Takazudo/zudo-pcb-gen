@@ -3,6 +3,7 @@ import { mountClient } from "@takazudo/zfb/zudo-react/client";
 import { projectId, type ObjectId } from "../../../packages/contracts/index.ts";
 import { browserProject, Session, type Net, type Project } from "../../../packages/ui/project.ts";
 import { openCopper } from "./features/copper/index.ts";
+import { sceneView } from "./features/scene/index.ts";
 import { example } from "./demo.ts";
 
 const views = ["Board", "Schematic", "3D", "Checks"];
@@ -48,6 +49,7 @@ function Shell() {
       <h2>Shortcuts</h2>
       <p>1–4　Switch views</p><p>C　Copper inspector</p><p>/　Find a net or pin</p>
       <p>+ / −　Zoom　 ·　0　Fit</p><p>Drag or arrow keys　Pan drawing</p>
+      <p>3D　Drag or arrows to orbit · Shift to pan · / to find PCB nets</p>
       <p>Shift + F10　Net actions</p><p>Esc　Dismiss or clear selection</p>
       <button data-command="close">Close</button>
     </dialog>
@@ -60,6 +62,7 @@ const stage = el("stage"), popup = el("popup"), search = el("search") as HTMLInp
 const file = el("file") as HTMLInputElement;
 const help = document.querySelector("dialog")!;
 const session = new Session();
+const preview = sceneView();
 let view = views[0]!, isolated = false;
 const hidden = new Set<string>();
 const home = () => ({ x: 0, y: 0, zoom: 1 });
@@ -102,6 +105,7 @@ function transform() {
   command("fit").textContent = Math.round(zoom*100) + "%";
 }
 function draw() {
+  preview.detach();
   stage.replaceChildren();
   const board = view === "Board";
   el("tools").hidden = !board && view !== "Schematic";
@@ -111,8 +115,8 @@ function draw() {
   }
   command("isolate").disabled = !current();
   command("isolate").setAttribute("aria-pressed", String(isolated));
+  if (view === "3D") return preview.mount(stage);
   if (!session.snapshot) return stage.append(node("p", session.status));
-  if (view === "3D") return stage.append(node("p", "3D unavailable · This snapshot has no model."));
   if (view === "Checks") {
     const report = node("section", "Snapshot loaded · Electrical and board checks have not run.");
     for (const d of session.diagnostics) report.append(node("p", d.code+" · "+d.message));
@@ -158,9 +162,13 @@ function render() {
   const parent = focus && stage.contains(focus) ? stage : el("nets");
   const net = current();
   if (!net) isolated = false;
-  status.value = session.status;
-  document.querySelector("output")!.title = session.status;
-  el("title").textContent = session.snapshot?.data.title ?? "Snapshot";
+  const scene = view === "3D";
+  el("workspace").classList.toggle("scene", scene);
+  command("open").hidden = scene;
+  command("refresh").hidden = scene;
+  status.value = scene ? "Separate from JSON and Copper" : session.status;
+  document.querySelector("output")!.title = status.value;
+  el("title").textContent = scene ? "Independent PCB" : session.snapshot?.data.title ?? "Snapshot";
   el("title").title = el("title").textContent!;
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
@@ -173,7 +181,8 @@ function render() {
     details.append(node("h3", net.name),node("p",net.layer+" · "+net.pins.length+" pins"),
       node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
   } else details.append(node("p","Select a net to inspect its pins."));
-  if (id) (parent.querySelector<HTMLElement>('[data-net="'+id+'"]') ?? stage).focus({preventScroll:true});
+  if (scene) preview.focus();
+  else if (id) (parent.querySelector<HTMLElement>('[data-net="'+id+'"]') ?? stage).focus({preventScroll:true});
 }
 function open(project: Project) {
   search.value = "";
@@ -205,6 +214,7 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
   const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
+    view === "3D" ? ["Switch view ›","Copper inspector","Open PCB","Shortcuts"] :
     ["Switch view ›","Copper inspector","Open JSON","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
     const button = node("button",action);
@@ -229,6 +239,7 @@ function run(action: string, id?: ObjectId) {
     if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
       hidden.delete(net.layer);
   }
+  const leavingScene = view === "3D" && views.includes(action) && action !== view;
   if (views.includes(action)) view = action;
   switch (action) {
     case "menu": {
@@ -247,6 +258,7 @@ function run(action: string, id?: ObjectId) {
       });
       return;
     }
+    case "Open PCB": return preview.open();
     case "Shortcuts": return help.showModal();
     case "close": return help.close();
     case "open": case "Open JSON": return file.click();
@@ -263,6 +275,7 @@ function run(action: string, id?: ObjectId) {
       return transform();
   }
   render();
+  if (leavingScene) command(view).focus();
 }
 
 const item = (event: Event) => (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
@@ -308,6 +321,7 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") { search.value = ""; list(); stage.focus(); }
     return;
   }
+  if (view === "3D" && preview.handleKey(e)) return;
   if (e.key.toLowerCase() === "c" && !e.repeat) { e.preventDefault(); return run("Copper inspector"); }
   const net = item(e);
   if (net && ((e.shiftKey && e.key === "F10") || e.key==="ContextMenu")) {
@@ -342,5 +356,5 @@ stage.onpointerdown = e => {
   };
   stage.onlostpointercapture = () => { stage.onpointermove = null; };
 };
-session.changed = () => { dismiss(); render(); };
+session.changed = () => { if (view !== "3D") { dismiss(); render(); } };
 open(demo);
