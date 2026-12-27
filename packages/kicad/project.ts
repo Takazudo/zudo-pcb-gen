@@ -1,6 +1,6 @@
 import { revision, sourceId, type Diagnostic, type Origin, type Request, type Result } from "../contracts/index.ts";
 import { board, type Board } from "./board.ts";
-import { context, encode, hash, orientation, point, requireUuid, type SourceForm } from "./model.ts";
+import { context, encode, hash, orientation, point, requireUuid, type Identity, type SourceForm } from "./model.ts";
 import { checkVersions, children, field, need, one, optional, parse, property, value, type Form } from "./sexpr.ts";
 
 export type Files = ReadonlyMap<string, Uint8Array>;
@@ -51,7 +51,11 @@ function libraries(docs: Map<string, SourceForm>, diagnostics: Diagnostic[]) {
         } else {
           for (const [key, doc] of docs) {
             if (doc.root.tag !== "footprint" || !key.includes("/") || key.slice(0, key.lastIndexOf("/")) !== relative) continue;
-            const id = value(doc.root);
+            // The native loader assigns the library ID from the file stem.
+            // Preserve the expression exactly, even if the file was renamed.
+            value(doc.root); // The stored name must still be an atom.
+            const id = key.slice(relative.length + 1, -".kicad_mod".length);
+            if (!id) throw Error("Empty footprint member name");
             if (members.has(id)) throw Error("Duplicate footprint");
             members.set(id, doc.root);
           }
@@ -183,6 +187,19 @@ export async function importProject(ticket: Request, name: string, files: Files)
       active.delete(file);
     }
     if (documents.has(schematic)) await visit(schematic);
+    const footprintLibraries = new Map(libs.filter(l => l.kind === "footprint").map(l => [l.name, l.members]));
+    function checkFootprint(owner: Identity, reference: string | undefined) {
+      if (!reference) return;
+      const colon = reference.indexOf(":");
+      if (colon > 0 && footprintLibraries.get(reference.slice(0, colon))?.has(reference.slice(colon + 1))) return;
+      diagnostics.push({ code: "kicad.footprint", severity: "warning", origin: owner.origin,
+        ...(owner.id && { object: owner.id }), message: "No authorized footprint member for " + reference,
+        remedy: "Check the footprint nickname and supply the corresponding .kicad_mod file." });
+    }
+    for (const fp of layout?.footprints ?? []) checkFootprint(fp, fp.library);
+    for (const sheet of sheets) {
+      for (const symbol of sheet.symbols) checkFootprint(symbol, symbol.footprint);
+    }
     diagnostics.push({ code: "kicad.projection", severity: "warning",
       message: "Inspection subset only. Verify connectivity and rule checks independently with KiCad." });
     return { ok: true, diagnostics, snapshot: { contractVersion: 1, revision: await revision(ticket, origins),

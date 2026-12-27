@@ -129,3 +129,60 @@ test("malformed, incomplete, ambiguous and unsupported inputs never publish snap
   }
   assert.throws(() => parse(Uint8Array.of(40, 120, 255, 41)));
 });
+
+test("each numbered copper pad contributes to parity, even when its net is absent", async () => {
+  const logical = netlist(encode('(export (version E) (components (comp (ref X1) (value Pair) (sheetpath (tstamps "/")))) (nets (net (name N) (node (ref X1) (pin 1)))))'));
+  async function compare(nets: string[]) {
+    const pads = nets.map((net, i) => `(pad "1" smd rect (at ${i} 0) (size 1 1) (layers "F.Cu") ${net && '(net "' + net + '")'})`);
+    const pcb = `(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal))
+      (footprint "Pair" (at 0 0) (layer "F.Cu") (property "Reference" "X1")
+        ${pads.join(" ")}
+        (pad "" smd rect (at 4 0) (size 1 1) (layers "F.Cu"))
+        (pad "1" np_thru_hole circle (at 5 0) (size 1 1) (layers "*.Cu"))
+        (pad "1" smd rect (at 6 0) (size 1 1) (layers "F.Paste"))))`;
+    const result = await read(new Map([["ports.kicad_pcb", encode(pcb)]]));
+    return compareTerminals(result.data.board!, logical);
+  }
+  assert.deepEqual(await compare(["N", "N"]), { missing: [], extra: [] });
+  assert.deepEqual(await compare(["N", "M"]), { missing: [], extra: ['["X1","1","M"]'] });
+  for (const order of [["N", ""], ["", "N"]]) {
+    assert.deepEqual(await compare(order), { missing: [], extra: ['["X1","1",""]'] });
+  }
+});
+
+function renamedLibrary() {
+  const files = fixture();
+  files.set("Parts.pretty/Renamed.kicad_mod", files.get("Parts.pretty/Contact.kicad_mod")!);
+  files.delete("Parts.pretty/Contact.kicad_mod");
+  return files;
+}
+
+test("footprint lookup uses the member filename and diagnoses the missing board member", async () => {
+  const result = await importProject(ticket, "ports", renamedLibrary());
+  assert(result.ok);
+  const { libraries, board } = result.snapshot.data;
+  assert.deepEqual([...libraries[1]!.members.keys()], ["Renamed"]);
+  const warning = result.diagnostics.find(d => d.code === "kicad.footprint");
+  assert.equal(warning?.severity, "warning");
+  assert.equal(warning?.object, board!.footprints[0]!.id);
+  assert.deepEqual(warning?.origin, board!.footprints[0]!.origin);
+});
+
+test("distinct member filenames may share internal names without aliasing", async () => {
+  const files = renamedLibrary();
+  files.set("Parts.pretty/Also.Renamed.kicad_mod", files.get("Parts.pretty/Renamed.kicad_mod")!);
+  files.set("ports.kicad_pcb", encode(board.replace("Local:Contact", "Local:Also.Renamed")));
+  const result = await importProject(ticket, "ports", files);
+  assert(result.ok);
+  assert.deepEqual([...result.snapshot.data.libraries[1]!.members.keys()].sort(), ["Also.Renamed", "Renamed"]);
+  assert(!result.diagnostics.some(d => d.code === "kicad.footprint"));
+});
+
+test("schematic footprint references require a supplied member even with a populated library", async () => {
+  const files = fixture();
+  files.set("cell.kicad_sch", encode(cell.replace("(lib_id", '(property "Footprint" "Local:Absent") (lib_id')));
+  const result = await importProject(ticket, "ports", files);
+  assert(result.ok);
+  const affected = result.diagnostics.filter(d => d.code === "kicad.footprint").map(d => d.object);
+  assert.deepEqual(affected, result.snapshot.data.sheets.flatMap(s => s.symbols.map(p => p.id)));
+});

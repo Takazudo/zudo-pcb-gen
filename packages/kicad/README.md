@@ -49,6 +49,11 @@ arbitrary native constructs. A shared sheet edit affects all its instances.
 | Project library tables | 7 | Match supplied KiCad symbols and footprint libraries by nickname and local URI |
 | CLI outputs | netlist E, ERC/DRC v1 | Component values, terminal assignments and section-specific findings with source, position and UUID |
 
+A footprint table resolves `Nickname:Part` by the file `Part.kicad_mod`
+inside the supplied library directory. The internal name remains intact.
+Missing board and sheet members produce `kicad.footprint` warnings with
+the source span and object ID when available.
+
 Version recognition covers these projections only. Missing or ambiguous
 project references, external libraries and absent UUIDs limit cross-probing.
 An absent object ID means selection cannot survive refresh. Resolve a
@@ -67,6 +72,10 @@ coordinates already reflect the flip. Rotate and translate once. Positive
 KiCad angles become clockwise microdegrees in the shared frame. Arbitrary
 rotations round computed centres to nm. Pad angle is absolute. Keep slots,
 layer expressions, repeated pad numbers and individual polygon rings distinct.
+Terminal comparison checks every numbered electrical pad before collapsing
+identical assignments. A pad missing its expected net remains visible as
+an empty assignment in `extra` even if a sibling has the correct net.
+Non-plated holes and pads without copper are outside that comparison.
 Never infer connectivity from bounding sizes, terminal equality or a stored
 fill. The adapter reports stored data before any refill.
 
@@ -104,6 +113,11 @@ flags. The adapter runs schematic ERC and PCB DRC with parity, JSON,
 all severities and violation exit codes. `{ refill: true }` adds
 `--refill-zones` only to DRC on the staged copy. No save flag is used.
 Schematic SVG and S-expression netlist exports use separate outputs.
+The report reader checks the v1 fields for the requested report kind.
+It requires mm, error and warning coverage and an ignored-check inventory.
+It validates calendar dates and times with seconds, accepting native
+zone-less timestamps as written and ISO offsets or Z without converting
+them to host time. DRC finding positions, layers and comments are retained.
 Record tool version, arguments, revision, ignored rules, statuses and
 artifact hashes. Treat SVG as untrusted bytes. The envelope check does
 not establish visual fidelity or sanitize markup.
