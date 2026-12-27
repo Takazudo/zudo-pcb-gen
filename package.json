@@ -1,0 +1,20 @@
+{
+  "name": "zudo-pcb-gen",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.12 <25" },
+  "scripts": {
+    "check": "tsc --noEmit && node tools/boundary.mjs",
+    "test": "node --test \"tests/*.test.mjs\" \"packages/**/*.test.ts\"",
+    "build": "cd tests/host && zfb build",
+    "package": "npm run build && node tools/package.mjs",
+    "verify": "npm run check && npm test && npm run build && node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@takazudo/zfb": "10.2.0",
+    "@takazudo/zfb-runtime": "10.2.0",
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.1",
+    "typescript": "6.0.3"
+  }
+}
