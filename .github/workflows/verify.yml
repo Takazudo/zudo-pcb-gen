@@ -1,0 +1,25 @@
+name: Foundation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: CHROME_BIN="$(command -v google-chrome)" npm run verify
+        env:
+          RAYON_NUM_THREADS: 2
+          TOKIO_WORKER_THREADS: 2
