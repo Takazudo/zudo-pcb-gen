@@ -1,0 +1,25 @@
+{
+  "version": "1",
+  "project": "parallel",
+  "symbols": [
+    {"id":"resistor","kind":"resistor","pins":[
+      {"id":"start","number":"1","type":"passive"}, {"id":"end","number":"2","type":"passive"}
+    ]},
+    {"id":"capacitor","kind":"capacitor","pins":[
+      {"id":"top","number":"1","type":"passive"}, {"id":"bottom","number":"2","type":"passive"}
+    ]}
+  ],
+  "footprints": [
+    {"id":"r-chip","libraryId":"ZudoSynthetic:R_Narrow","pads":["1","2"]},
+    {"id":"c-chip","libraryId":"ZudoSynthetic:C_Narrow","pads":["1","2"]}
+  ],
+  "components": [
+    {"id":"bleed","ref":"R8","symbol":"resistor","footprint":"r-chip","value":"47k"},
+    {"id":"shunt","ref":"C4","symbol":"capacitor","footprint":"c-chip","value":"100nF"}
+  ],
+  "nets": [
+    {"id":"high","name":"SIGNAL","terminals":[{"component":"bleed","pin":"end"},{"component":"shunt","pin":"top"}]},
+    {"id":"low","name":"RETURN","terminals":[{"component":"bleed","pin":"start"},{"component":"shunt","pin":"bottom"}]}
+  ],
+  "constraints": []
+}

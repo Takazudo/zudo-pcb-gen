@@ -1,0 +1,12 @@
+{
+  "divider.json": {
+    "kind": "synthetic",
+    "recipe": "Hand-author two equal resistors in series with a numbered probe on each of the three nodes. Select the compiler's synthetic project-local modules.",
+    "sha256": "e8b77e075500108a51ed4a2ba7f8c45038c24e5ff3db8e78ab215eda91e9edbb"
+  },
+  "parallel.json": {
+    "kind": "synthetic",
+    "recipe": "Place a resistor and capacitor across two named nodes, with the resistor pin order reversed. Select the compiler's synthetic project-local modules.",
+    "sha256": "deb4b82628246425294b7ccb42349588194b69b7aa21530141da812b1bec48db"
+  }
+}
