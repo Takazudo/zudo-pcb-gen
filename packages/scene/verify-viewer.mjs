@@ -62,6 +62,18 @@ try {
     const highlight=page.getByLabel("Highlight PCB net");
     await highlight.selectOption("Lamp");
     assert.ok(front!==await pixels());
+    const lit=await pixels();
+    await click("Application menu");
+    const menu=page.locator("#popup");
+    await menu.waitFor({state:"visible"});
+    await canvas.click({position:{x:rect.width-40,y:rect.height-40}});
+    const dismissed=await menu.isHidden();
+    if (!dismissed) await page.keyboard.press("Escape");
+    await load(Buffer.from(fixture.toString().replace("start 13 24","start bad 24")));
+    await page.waitForFunction(()=>!document.querySelector("#stage [role=status]").textContent.includes("Loading"));
+    assert.deepEqual({dismissed,stale:await page.getByText(/Stale/).isVisible(),
+      highlight:await highlight.inputValue(),preserved:lit===await pixels()},
+      {dismissed:true,stale:true,highlight:"Lamp",preserved:true});
     await highlight.selectOption("");
     assert.ok(front===await pixels());
     await canvas.focus();
@@ -76,19 +88,23 @@ try {
     assert.ok(rear!==await pixels());
     await click("Mask");
     await canvas.hover();
+    const beforeDrag=await pixels();
     await page.mouse.down();
     await page.mouse.move(rect.x+80,rect.y+20);
     await page.mouse.up();
+    assert.ok(beforeDrag!==await pixels());
+    assert.equal(await page.locator("#stage").evaluate(stage=>stage.onpointermove),null);
     await canvas.focus();
     await page.keyboard.press("+");
     await page.keyboard.press("Shift+ArrowLeft");
     const moved=await pixels();
     await load(Buffer.from("incomplete"));
-    await page.getByText(/Stale/).waitFor();
+    await page.getByText(/Stale · Invalid or unsupported/).waitFor();
     assert.ok(moved===await pixels());
     await load(fixture);
     await page.getByText(/40 × 24 × 2 mm/).waitFor();
     await click("Checks");
+    assert.equal(await page.locator("#stage").evaluate(stage=>typeof stage.onpointerdown),"function");
     await click("3D");
     assert.ok(moved===await pixels());
     await click("Application menu");

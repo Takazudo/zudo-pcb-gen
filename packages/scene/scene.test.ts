@@ -55,3 +55,24 @@ test("invalid input and absent thickness are distinct", async () => {
   assert.equal(scene.thickness,1.6);
   assert.ok(scene.warnings.includes("Thickness assumed"));
 });
+
+for (const geometry of ["fp_rect (start 6 4) (end 9 6)", "fp_circle (center 7 5) (end 8 5)"]) {
+  test("footprint cutout cannot silently disappear: "+geometry, async () => {
+    const cutout = "("+geometry+' (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))';
+    await assert.rejects(read(board.replace('(pad "1"',cutout+' (pad "1"')),/footprint Edge.Cuts/);
+  });
+}
+
+for (const [before,after] of [["start 13 24","start bad 24"],["end 21 24","end 21 Infinity"],
+  ["width 0.4","width 0"],["width 0.4","width -1"],["width 0.4","width NaN"]] as const) {
+  test("reject invalid silk "+after, async () => {
+    await assert.rejects(read(board.replace(before,after)),/silk/i);
+  });
+}
+
+test("model visibility is a boolean, including missing model placeholders", async () => {
+  const source=board.replace('"marker.step"','"marker.step" (hide no)')
+    .replace('(model "marker.step" (offset','(model "marker.step" (hide yes) (offset');
+  assert.deepEqual((await read(source)).models.map(m=>m.ref),["D1"]);
+  await assert.rejects(read(source.replace("hide no","hide maybe")),/visibility/);
+});

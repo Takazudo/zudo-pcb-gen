@@ -1,6 +1,6 @@
-import { projectId, request, type Point } from "../contracts/index.ts";
+import { mmToNm, projectId, request, type Point } from "../contracts/index.ts";
 import { importProject, type Board, type Form } from "../kicad/index.ts";
-import { children, field, need, one, optional, value } from "../kicad/sexpr.ts";
+import { children, need, one, optional, value } from "../kicad/sexpr.ts";
 
 type XY = [number,number];
 export type XYZ = [number,number,number];
@@ -77,7 +77,7 @@ function body(box:Box,fp:Board["footprints"][number],model:Form|undefined,thickn
     return [mm(fp.anchor.x)+x,mm(fp.anchor.y)+y,(side===1?thickness:0)+side*(z+offset[2])];
   });
   if (!vertices.flat().every(Number.isFinite)) throw Error("Invalid model envelope");
-  return {ref:fp.ref, side, vertices, fallback:!model};
+  return {ref:fp.ref, anchor:xy(fp.anchor), side, vertices, fallback:!model};
 }
 
 export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
@@ -86,6 +86,11 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   const {board,documents} = parsed.snapshot.data;
   if (!board) throw Error("Missing board");
   const root = documents.get("board.kicad_pcb")!.root;
+  const footprints = children(root,"footprint");
+  for (const fp of footprints) {
+    if (children(fp).some(item=>optional(item,"layer")==="Edge.Cuts"))
+      throw Error("Unsupported footprint Edge.Cuts · cannot display this outline");
+  }
   const outline = perimeter(board.outlines);
   const bounds: [number,number,number,number] = [Infinity,Infinity,-Infinity,-Infinity];
   for (const [x,y] of outline) {
@@ -108,16 +113,21 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   if (!board.thickness) warnings.add("Thickness assumed");
   if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
   if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
-  const footprints = children(root,"footprint");
   const sides = [1,-1] as const;
   board.footprints.forEach((fp,index)=>{
-    const sources = children(footprints[index]!,"model").filter(n=>!one(n,"hide"));
+    const sources = children(footprints[index]!,"model").filter(n=>{
+      const hide = one(n,"hide");
+      if (!hide) return true;
+      if (hide.items.length===0) return false;
+      if (hide.items.length!==1 || !["yes","no"].includes(value(hide))) throw Error("Invalid model visibility");
+      return value(hide)==="no";
+    });
     const add = (source?:Form)=>{
       const boxes = source && manifest.get(value(source));
       if (boxes?.length) {
         for (const box of boxes) models.push(body(box,fp,source,thickness));
       } else {
-        models.push(body({min:[-1.5,-1,0],max:[1.5,1,1.5]},fp,undefined,thickness));
+        models.push(body({min:[-.6,-.4,0],max:[.6,.4,.6]},fp,undefined,thickness));
         warnings.add("Missing models · amber placeholders");
       }
     };
@@ -147,11 +157,19 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   const silk = children(root,"gr_line").flatMap(n=>{
     const layer = optional(n,"layer");
     if (layer!=="F.SilkS" && layer!=="B.SilkS") return [];
-    const end = (key:string):XY=>{
-      const p = need(n,key);
-      return [Number(value(p)),Number(value(p,1))];
-    };
-    return [{side:layer==="F.SilkS"?1:-1,start:end("start"),end:end("end"),width:Number(field(one(n,"stroke")??n,"width"))}];
+    try {
+      const end = (key:string):XY=>{
+        const p = need(n,key);
+        if (p.items.length!==2) throw Error("Invalid endpoint");
+        return [mm(mmToNm(value(p))),mm(mmToNm(value(p,1)))];
+      };
+      const width = need(one(n,"stroke")??n,"width");
+      const size = mm(mmToNm(value(width)));
+      if (width.items.length!==1 || size<=0) throw Error("Invalid width");
+      return [{side:layer==="F.SilkS"?1:-1,start:end("start"),end:end("end"),width:size}];
+    } catch {
+      throw Error("Invalid silk line · check endpoints and positive stroke width");
+    }
   });
   return {outline,bounds,thickness,holes,pads,models,silk,traces:board.traces,zones:board.zones,warnings:[...warnings]};
 }

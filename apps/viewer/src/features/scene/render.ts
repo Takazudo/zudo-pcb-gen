@@ -49,7 +49,7 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, 
     if (!parts) return;
     const faces = scene.models.filter(model=>model.side===layer).flatMap(model=>{
       const corners = model.vertices.map(project);
-      const palette = model.fallback ? ["#f5bf6d","#ac733d","#885328"] : ["#708195","#435568","#324151"];
+      const palette = model.fallback ? ["#f5bf6d66","#ac733d40","#88532840"] : ["#708195","#435568","#324151"];
       return [[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]].map((indices,i)=>{
         const points = indices.map(j=>corners[j]!);
         return {points,depth:points.reduce((sum,p)=>sum+p[2],0),color:palette[i<2?0:1+i%2]!};
@@ -125,4 +125,51 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, 
   }
   ctx.restore();
   components(side);
+  if (!parts) return;
+  ctx.scale(1/scale,1/scale);
+  ctx.font="bold 12px monospace";
+  ctx.textAlign="center";
+  ctx.fillStyle="#f3faef";
+  ctx.strokeStyle="#092823";
+  ctx.lineWidth=3;
+  // Reserve screen-space cells so inspection labels never cover drill openings.
+  const occupied = new Set<number>();
+  const columns = Math.ceil(width/8)+1;
+  function region(x:number,y:number,w:number,h:number,reserve:boolean) {
+    const left=Math.max(0,Math.floor((x-w/2+width/2+camera.x)/8));
+    const top=Math.max(0,Math.floor((y-h/2+height/2+camera.y)/8));
+    const right=Math.min(columns-1,Math.floor((x+w/2+width/2+camera.x)/8));
+    const bottom=Math.min(Math.ceil(height/8),Math.floor((y+h/2+height/2+camera.y)/8));
+    for (let row=top;row<=bottom;row++) for (let col=left;col<=right;col++) {
+      const cell=row*columns+col;
+      if (reserve) occupied.add(cell);
+      else if (occupied.has(cell)) return false;
+    }
+    return true;
+  }
+  for (const [x,y,w,h] of scene.holes) {
+    const [u,v]=project([x,y,z]);
+    const diameter=scale*Math.max(w,h);
+    region(u*scale,v*scale,diameter,diameter,true);
+  }
+  for (const line of scene.silk) if (line.side===side) {
+    const [x,y]=project([...line.start,z]),[u,v]=project([...line.end,z]);
+    region((x+u)*scale/2,(y+v)*scale/2,(Math.abs(x-u)+line.width)*scale,(Math.abs(y-v)+line.width)*scale,true);
+  }
+  const labels = new Set<string>();
+  for (const model of scene.models) {
+    if (!model.ref || model.side!==side || labels.has(model.ref)) continue;
+    labels.add(model.ref);
+    const [x,y]=project([...model.anchor,z]);
+    const text=model.ref.slice(0,16);
+    const w=ctx.measureText(text).width+4;
+    for (const [dx,dy] of [[0,-20],[0,20],[-w/2-12,0],[w/2+12,0]] as const) {
+      const u=x*scale+dx,v=y*scale+dy;
+      if (!region(u,v,w,16,false)) continue;
+      region(u,v,w,16,true);
+      ctx.strokeText(text,u,v+4);
+      ctx.fillText(text,u,v+4);
+      break;
+    }
+  }
 }

@@ -56,7 +56,28 @@ try {
     close(world.slice(0,2),model.vertices[0].slice(0,2));
     close([world[2]],[model.vertices[0][2]],0.1);
   }
-  console.log({version,extent,models:scene.models.length});
+  const visible=source.replace('"marker.step"','"marker.step" (hide no)')
+    .replace('(model "marker.step" (offset','(model "marker.step" (hide yes) (offset');
+  writeFileSync(join(work,"visibility.kicad_pcb"),visible.replaceAll("marker.step",join(work,"marker.step")));
+  cli("pcb","export","glb","-o","visibility.glb","visibility.kicad_pcb");
+  const refs=glb("visibility.glb").nodes.map(node=>node.name).filter(name=>/^D[12]$/.test(name));
+  assert.deepEqual(refs,["D1"]);
+  const approved=new Map([["marker.step",[{min:[1,2,0],max:[3,5,4]}]]]);
+  assert.deepEqual((await readScene(Buffer.from(visible),approved)).models.map(m=>m.ref),refs);
+
+  for (const [kind,geometry,xMax] of [["rect","(start 6 4) (end 9 6)",17],["circle","(center 7 5) (end 8 5)",16]]) {
+    const cutout='(fp_'+kind+' '+geometry+' (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))';
+    const stock=source.replace('(pad "1"',cutout+' (pad "1"');
+    writeFileSync(join(work,kind+".kicad_pcb"),stock);
+    cli("pcb","export","glb","--user-origin","10x20mm","--board-only","-o",kind+".glb",kind+".kicad_pcb");
+    const exported=glb(kind+".glb");
+    const walls=exported.meshes[0].primitives.map(p=>exported.accessors[p.attributes.POSITION])
+      .filter(a=>a.min[0]>.013 && a.max[0]<.018 && a.max[1]-a.min[1]>.0018);
+    assert.ok(walls.length>0);
+    close([Math.min(...walls.map(a=>a.min[0]))*1000,Math.max(...walls.map(a=>a.max[0]))*1000],[14,xMax]);
+    await assert.rejects(readScene(Buffer.from(stock)),/footprint Edge.Cuts/);
+  }
+  console.log({version,extent,models:scene.models.length,refs,cutouts:2});
 } finally {
   rmSync(work,{recursive:true,force:true});
 }

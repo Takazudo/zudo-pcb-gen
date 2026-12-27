@@ -108,7 +108,8 @@ export function sceneView(manifest?:Manifest) {
     }
     redraw();
   }
-  panel.onpointerdown=e=>e.stopPropagation();
+  // Keep document-level outside-click handling while the scene owns stage gestures.
+  let releaseStage: (()=>void)|undefined;
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
     if ((e.button!==0 && e.button!==2) || !e.isPrimary) return;
@@ -144,7 +145,20 @@ export function sceneView(manifest?:Manifest) {
   };
   return {
     load,
-    mount(stage:HTMLElement) {stage.append(panel);observer.observe(canvas);redraw();},
-    detach() {observer.disconnect();panel.remove();},
+    mount(stage:HTMLElement) {
+      releaseStage?.();
+      const drag = stage.onpointerdown;
+      stage.onpointerdown=null;
+      releaseStage=()=>{if (!stage.onpointerdown) stage.onpointerdown=drag;};
+      stage.append(panel);
+      observer.observe(canvas);
+      redraw();
+    },
+    detach() {
+      releaseStage?.();
+      releaseStage=undefined;
+      observer.disconnect();
+      panel.remove();
+    },
   };
 }

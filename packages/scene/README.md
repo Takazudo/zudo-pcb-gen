@@ -4,7 +4,7 @@
 single explicitly opened board. Model strings are opaque keys in a caller-owned
 map of approved local box envelopes. No filesystem lookup, URL fetch, library
 expansion, native CAD decoding or path normalization occurs. Missing models get
-amber 3 × 2 × 1.5 mm placeholders. Bare mounting holes without models stay bare.
+translucent amber 1.2 × 0.8 × 0.6 mm placeholders. Bare mounting holes without models stay bare.
 
 ## Coordinates and limits
 
@@ -18,7 +18,7 @@ the back flip. The rear camera turns the whole assembly around screen X.
 The renderer projects extruded stock, drill rims and box faces orthographically
 on a Canvas 2D surface. This avoids requiring WebGL. Only one simple rectangle,
 polygon or straight closed line loop is supported. Curved edges and multiple
-loops fail closed. Self-intersections and collisions are not checked. Occlusion
+loops and footprint Edge.Cuts fail closed. Self-intersections and collisions are not checked. Occlusion
 uses painter ordering. Body seating, nominal thickness, finishes, pad outlines
 and mask openings are illustrative. Only outer copper, stored fills, through
 vias and board-level line silk are shown. No mask expansion, silk text,
@@ -54,3 +54,24 @@ routes when integrating. The current production shell is unchanged.
   unavailable/invalid/stale/recovered states and menu focus. Set VIEWER_SHOTS=1
   for local synthetic captures. Independent review and shared-route acceptance
   are separate gates.
+
+
+## Review follow-up
+
+Footprint cutouts are unsupported. The native verifier checks that KiCad
+exports both a circular and rectangular wall before requiring explicit rejection
+by this preview. It also checks that only the visible STEP marker survives
+explicit hide flags. Invalid silk endpoints or nonpositive widths retain the
+previous drawing and its selected PCB net.
+
+Reference labels are inspection overlays. Crowded labels may be omitted to
+avoid drill openings, line silk and other labels. Small translucent amber
+placeholders can still overlap openings. Toggle Parts off for bare stock.
+Pointer events reach document-level menu dismissal. The scene suspends the
+stage drag handler while mounted and restores it on detach.
+
+Serial integration still needs the shell owner to distinguish the independent
+PCB selector from the JSON snapshot title, nets and inspector, and to reconcile
+Escape, highlight clearing and focus return across view changes. Verify these
+in the actual shared routes after integration. The disposable test covers
+outside clicks, native button focus return, stale recovery and drag isolation.
