@@ -26,12 +26,12 @@ import { example } from "./packages/board-generator/examples.ts";
 const { ticket, circuit, layout } = example("divider");
 const first = await generateBoard(ticket, circuit, layout);
 if (!first.ok) throw Error(JSON.stringify(first.diagnostics));
-const { pcb } = first.snapshot.data;
+const { pcb, receipt } = first.snapshot.data;
 const author = JSON.parse(circuit.toString());
 author.components.find(c => c.id === "upper").value = "33k";
 const encode = text => new TextEncoder().encode(text);
 const next = await updateBoard(request(ticket.project, 1, 1),
-  encode(JSON.stringify(author)), { circuit, layout, pcb: encode(pcb.text) });
+  encode(JSON.stringify(author)), { circuit, layout, pcb: encode(pcb.text), receipt });
 if (!next.ok) throw Error(JSON.stringify(next.diagnostics));
 console.log(next.snapshot.data.pcb.evidence, next.diagnostics);
 ```
@@ -42,7 +42,7 @@ together with their relative names in a new staging directory. The adapter
 and generator have no filesystem access. Keep the circuit bytes and layout
 separate from the generated tree. Input revisions bind the circuit, compiled
 resources, project selection and JSON serialization of the layout. For an
-update they also bind the prior board hash and replayed input manifest.
+update they also bind the prior board hash and accepted input manifest.
 Reordering declarations preserves PCB bytes and can change input hashes.
 
 ## Supported scope
@@ -70,8 +70,22 @@ Reordering declarations preserves PCB bytes and can change input hashes.
 
 ## Updating a generated board
 
-Supply the prior circuit, resolved layout and **actual prior PCB bytes**.
-Replay must match exactly. A native resave, new graphic, hand-edited track
+When accepting a snapshot, persist its JSON-serializable `data.receipt`
+independently of the editable inputs. The host must retain the trusted
+receipt for the last accepted version and only advance it on acceptance.
+It records the revision, input inventory and output hash. It cannot
+authenticate a caller who replaces both the receipt and the inputs.
+Never reconstruct the receipt from a later read. An older export with no
+receipt requires a separately reviewed fresh generation.
+
+Supply the receipt, prior circuit, resolved layout and **actual prior PCB
+bytes**. Before replay the generator checks the inventory manifest, exact
+circuit bytes and serialized layout. Different logical pin identities can
+produce identical PCB bytes. Replay checks the resources against the
+accepted inventory and verifies the PCB hash. Each update exposes the
+immediate accepted `previousRevision` and binds its manifest as `prior-input`,
+including prior updates through that digest. A fresh export has a null
+`previousRevision`. A native resave, new graphic, hand-edited track
 or unknown expression stops the update. Keep the original and reconcile
 work in the author layout. The API never edits a native file in place.
 

@@ -98,7 +98,7 @@ test("value, reference and net renames preserve placement, identities, outline, 
   author.components[0].ref = "R21";
   author.nets[1].name = "SENSE";
   const next = request(ticket.project, 1, 1);
-  const result = updateBoard(next, json(author), { circuit, layout, pcb });
+  const result = updateBoard(next, json(author), { circuit, layout, pcb, receipt: before.receipt });
   // Caller buffers can change while Web Crypto is pending.
   circuit.fill(0);
   pcb.fill(0);
@@ -116,6 +116,72 @@ test("value, reference and net renames preserve placement, identities, outline, 
   assert(after.data.board.vias.every(v => v.net === "/SENSE"));
 });
 
+test("byte-equivalent PCB cannot substitute stale routed pin identities", async () => {
+  const { ticket, circuit, layout } = divider();
+  const original = success(await generateBoard(ticket, circuit, layout));
+  const prior = { circuit, layout, pcb: encode(original.data.pcb.text), receipt: original.data.receipt };
+  const author = JSON.parse(circuit.toString());
+  author.symbols[0].pins[0].number = "2";
+  author.symbols[0].pins[1].number = "1";
+  for (const net of author.nets) {
+    for (const t of net.terminals) {
+      if (t.component === "upper" || t.component === "lower") t.pin = t.pin === "a" ? "b" : "a";
+    }
+  }
+  const changed = json(author);
+  const equivalent = success(await generateBoard(ticket, changed, layout));
+  assert.equal(equivalent.data.pcb.text, original.data.pcb.text);
+  assert.notEqual(equivalent.revision.manifest, original.revision.manifest);
+  author.components[0].value = "33k";
+  const next = request(ticket.project, 1, 1);
+  failure(await updateBoard(next, json(author), prior), "board.routed-net");
+  failure(await updateBoard(next, json(author), { ...prior, circuit: changed }), "board.receipt");
+});
+
+test("receipt is required, independently retained and checked before replay", async () => {
+  const { ticket, circuit, layout } = divider();
+  const { data } = success(await generateBoard(ticket, circuit, layout));
+  const prior = { circuit, layout, pcb: encode(data.pcb.text) };
+  const next = request(ticket.project, 1, 1);
+  // Simulate an older JS caller and malformed or partially restored receipts.
+  for (const receipt of [undefined, {}, { ...data.receipt, origins: data.receipt.origins.slice(1) },
+    { ...data.receipt, revision: { ...data.receipt.revision, project: "parallel" } }]) {
+    failure(await updateBoard(next, circuit, { ...prior, receipt: receipt as Generation["receipt"] }), "board.receipt");
+  }
+  const receipt = JSON.parse(JSON.stringify(data.receipt));
+  failure(await updateBoard(next, circuit, { ...prior, receipt, circuit: encode("{") }), "board.receipt");
+  const reordered = { ...layout, placements: layout.placements.toReversed() };
+  failure(await updateBoard(next, circuit, { ...prior, receipt, layout: reordered }), "board.receipt");
+  const pending = updateBoard(next, circuit, { ...prior, receipt });
+  receipt.origins.length = 0;
+  receipt.revision.sequence = 99;
+  const restored = success(await pending);
+  assert.deepEqual(restored.data.previousRevision, data.receipt.revision);
+  assert.equal(restored.data.pcb.text, data.pcb.text);
+});
+
+test("consecutive updates retain the actual preceding manifest including its history", async () => {
+  const { ticket, circuit, layout } = divider();
+  const first = success(await generateBoard(ticket, circuit, layout));
+  const author = JSON.parse(circuit.toString());
+  author.components[0].value = "33k";
+  const middle = json(author);
+  const second = success(await updateBoard(request(ticket.project, 1, 1), middle,
+    { circuit, layout, pcb: encode(first.data.pcb.text), receipt: first.data.receipt }));
+  const fresh = success(await generateBoard(ticket, middle, layout));
+  assert.equal(fresh.data.pcb.text, second.data.pcb.text);
+  assert.notEqual(fresh.revision.manifest, second.revision.manifest);
+  author.components[1].value = "22k";
+  const third = success(await updateBoard(request(ticket.project, 2, 0), json(author), {
+    circuit: middle, layout: second.data.layout, pcb: encode(second.data.pcb.text),
+    receipt: structuredClone(second.data.receipt),
+  }));
+  assert.equal(third.origins.find(o => o.source === "prior-input")?.hash, second.revision.manifest);
+  assert.deepEqual(third.data.previousRevision, second.revision);
+  assert.equal(third.origins.find(o => o.source === "prior-pcb")?.hash, second.data.pcb.evidence.outputHash);
+  assert.deepEqual(third.data.pcb.evidence.input, await revision(third.revision, third.origins));
+});
+
 test("remove and add unrouted terminals while other nets retain copper", async () => {
   const { ticket, circuit, layout } = divider();
   const partial = { ...layout, segments: layout.segments.filter(s => s.net !== "middle"), vias: [] };
@@ -124,12 +190,12 @@ test("remove and add unrouted terminals while other nets retain copper", async (
   author.components.pop();
   author.nets[1].terminals.pop();
   const smaller = json(author);
-  const prior = { circuit, layout: partial, pcb: encode(before.pcb.text) };
+  const prior = { circuit, layout: partial, pcb: encode(before.pcb.text), receipt: before.receipt };
   const removed = success(await updateBoard(ticket, smaller, prior)).data;
   assert(!removed.identities.has(objectId("footprint:tap")));
   assert.equal(removed.board.footprints.length, 4);
   assert.deepEqual(removed.board.traces.map(t => t.uuid), before.board.traces.map(t => t.uuid));
-  const reduced = { circuit: smaller, layout: removed.layout, pcb: encode(removed.pcb.text) };
+  const reduced = { circuit: smaller, layout: removed.layout, pcb: encode(removed.pcb.text), receipt: removed.receipt };
   failure(await updateBoard(ticket, circuit, reduced), "board.layout");
   const restored = success(await updateBoard(ticket, circuit, reduced, [layout.placements.at(-1)!]));
   assert.equal(restored.data.pcb.text, before.pcb.text);
@@ -138,7 +204,7 @@ test("remove and add unrouted terminals while other nets retain copper", async (
 test("adding an earlier net renumbers native codes without reassigning existing copper", async () => {
   const { ticket, circuit, layout } = divider();
   const before = success(await generateBoard(ticket, circuit, layout)).data;
-  const prior = { circuit, layout, pcb: encode(before.pcb.text) };
+  const prior = { circuit, layout, pcb: encode(before.pcb.text), receipt: before.receipt };
   const author = JSON.parse(circuit.toString());
   const terminals = ["left", "right"].map((component, i) => {
     author.components.push({ id: component, ref: "TP" + (4 + i), symbol: "point", footprint: "probe", value: "AUX" });
@@ -156,14 +222,14 @@ test("adding an earlier net renumbers native codes without reassigning existing 
   const copper = (g: Generation) => [...g.board.traces, ...g.board.vias].map(({ origin, ...item }) => item);
   assert.deepEqual(copper(after), copper(before));
   const restored = success(await updateBoard(ticket, circuit,
-    { circuit: json(author), layout: after.layout, pcb: encode(after.pcb.text) }));
+    { circuit: json(author), layout: after.layout, pcb: encode(after.pcb.text), receipt: after.receipt }));
   assert.equal(restored.data.pcb.text, before.pcb.text);
 });
 
 test("routed removal, changed footprint, terminal swap and PCB drift are atomic failures", async () => {
   const { ticket, circuit, layout } = divider();
   const before = success(await generateBoard(ticket, circuit, layout)).data;
-  const prior = { circuit, layout, pcb: encode(before.pcb.text) };
+  const prior = { circuit, layout, pcb: encode(before.pcb.text), receipt: before.receipt };
   const author = JSON.parse(circuit.toString());
   author.components.pop();
   author.nets[1].terminals.pop();

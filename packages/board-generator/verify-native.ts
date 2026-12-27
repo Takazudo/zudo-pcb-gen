@@ -71,7 +71,7 @@ const wrong = previewValue(pcb, part.uuid!, "33k");
 const author = JSON.parse(divider.circuit.toString());
 author.components.find((p: { id: string }) => p.id === "upper").value = "33k";
 const updated = get(await updateBoard(request(divider.ticket.project, 1, 1),
-  encode(JSON.stringify(author)), { ...divider, pcb }));
+  encode(JSON.stringify(author)), { ...divider, pcb, receipt: clean.receipt }));
 assert.deepEqual(encode(updated.pcb.text), wrong);
 await inspect("divider", clean);
 await inspect("parallel", rc);

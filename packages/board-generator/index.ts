@@ -1,8 +1,8 @@
 import { sha256, type LogicalDesign } from "../circuit/index.ts";
 import { compileCircuit, type Compilation, type Output } from "../compiler/index.ts";
 import {
-  request, revision, sourceId, type Diagnostic, type ObjectId, type Origin,
-  type Request, type Result, type Snapshot,
+  digest, request, revision, sameRevision, sourceId, type Diagnostic, type Digest, type ObjectId, type Origin,
+  type Request, type Result, type Revision, type Snapshot,
 } from "../contracts/index.ts";
 import { compareTerminals, importProject, type Board } from "../kicad/index.ts";
 import { InvalidBoard, validate, type Layout, type Placement } from "./layout.ts";
@@ -10,18 +10,29 @@ import { encode, format, render } from "./render.ts";
 
 export type { Layout, Placement } from "./layout.ts";
 
+// The host retains this independently at acceptance, before later reads of
+// author files. A PCB alone cannot identify the logical pin bindings.
+export type Receipt = Readonly<{
+  revision: Revision;
+  origins: readonly Origin[];
+  outputHash: Digest;
+}>;
+
 export type Generation = Readonly<{
   compilation: Compilation;
   layout: Layout;
   identities: ReadonlyMap<ObjectId, string>;
   pcb: Output;
   board: Board;
+  receipt: Receipt;
+  previousRevision: Revision | null;
 }>;
 
 export type Previous = Readonly<{
   circuit: Uint8Array;
   layout: Layout;
   pcb: Uint8Array;
+  receipt: Receipt;
 }>;
 
 function failure(ticket: Request, error: unknown, origin?: Origin): Result<Generation> {
@@ -47,7 +58,7 @@ function inconsistent(what: string): never {
     "Keep the previous snapshot and check the compiler and adapter versions.");
 }
 
-async function build(input: Snapshot<Compilation>, layout: Layout, history: Origin[] = []): Promise<Result<Generation>> {
+async function build(input: Snapshot<Compilation>, layout: Layout, previous?: Receipt): Promise<Result<Generation>> {
   const { data, revision: ticket } = input;
   const d = data.circuit;
   const plan = validate(layout, d);
@@ -78,6 +89,10 @@ async function build(input: Snapshot<Compilation>, layout: Layout, history: Orig
   })) inconsistent("physical pad positions");
 
   const optionsHash = await sha256(encode(JSON.stringify(layout)));
+  const history: Origin[] = previous ? [
+    { source: sourceId("prior-pcb"), hash: previous.outputHash, format: "kicad_pcb", formatVersion: format },
+    { source: sourceId("prior-input"), hash: previous.revision.manifest, format: "manifest", formatVersion: "1" },
+  ] : [];
   const origins: Origin[] = [...input.origins, ...resources.snapshot.origins, ...history,
     { source: sourceId("layout"), format: "board-layout", formatVersion: "1", hash: optionsHash }];
   const rev = await revision(ticket, origins);
@@ -85,8 +100,11 @@ async function build(input: Snapshot<Compilation>, layout: Layout, history: Orig
     input: rev, optionsHash, outputHash: await sha256(bytes), producer: "zudo-board-generator",
     version: "1.0.0", mediaType: "text/plain;charset=utf-8",
   } };
+  const receipt = Object.freeze({ revision: rev, outputHash: pcb.evidence.outputHash,
+    origins: Object.freeze(origins.map(o => Object.freeze({ ...o }))) });
   return { ok: true, snapshot: { contractVersion: 1, revision: rev, origins,
-    data: { compilation: data, layout, identities: ids, pcb, board } },
+    data: { compilation: data, layout, identities: ids, pcb, board, receipt,
+      previousRevision: previous?.revision ?? null } },
     diagnostics: [{
       severity: "warning", code: "board.unverified",
       message: "Connectivity assignments only. Manual copper may be incomplete or violate rules.",
@@ -125,23 +143,50 @@ function binding(d: LogicalDesign, net: string) {
   }));
 }
 
+function stale(): never {
+  throw new InvalidBoard("receipt", "The prior inputs do not match an accepted board revision.",
+    "Restore the saved receipt and its exact circuit and layout. If missing, review a fresh export separately.");
+}
+
+async function verifyReceipt(ticket: Request, saved: Receipt, circuit: Uint8Array<ArrayBuffer>, layout: Layout) {
+  try {
+    const receipt = structuredClone(saved);
+    if (receipt?.revision?.project !== ticket.project || !Array.isArray(receipt.origins) ||
+        receipt.origins.length > 64) stale();
+    const accepted = await revision(receipt.revision, receipt.origins);
+    if (!sameRevision(accepted, receipt.revision)) stale();
+    const hashes = new Map(receipt.origins.map(o => [o.source, o.hash]));
+    if (hashes.get(sourceId("circuit.json")) !== await sha256(circuit) ||
+        hashes.get(sourceId("layout")) !== await sha256(encode(JSON.stringify(layout)))) stale();
+    return { revision: accepted, origins: receipt.origins, outputHash: digest(receipt.outputHash) };
+  } catch { return stale(); }
+}
+
 export async function updateBoard(
   ticket: Request, circuit: Uint8Array, previous: Previous, additions: readonly Placement[] = [],
 ): Promise<Result<Generation>> {
   const current = request(ticket.project, ticket.epoch, ticket.sequence);
   try {
-    if (circuit.length > 262144 || previous.pcb.length > 1024 * 1024 ||
+    if (circuit.length > 262144 || previous.circuit.length > 262144 || previous.pcb.length > 1024 * 1024 ||
         !Array.isArray(additions) || additions.length > 32) {
       throw new InvalidBoard("update", "Invalid update inputs.", "Supply a small v1 design and new placements.");
     }
     const next = new Uint8Array(circuit);
     const boardBytes = new Uint8Array(previous.pcb);
     const extra = snapshotLayout(additions);
-    const replay = await generateBoard(current, previous.circuit, previous.layout);
+    const oldCircuit = new Uint8Array(previous.circuit);
+    const oldLayout = snapshotLayout(previous.layout);
+    const accepted = await verifyReceipt(current, previous.receipt, oldCircuit, oldLayout);
+    const replay = await generateBoard(current, oldCircuit, oldLayout);
     if (!replay.ok) return replay;
+    // Replay rebuilds the resource inventory but has no knowledge of earlier
+    // updates. Include the retained history only when checking that inventory.
+    const history = accepted.origins.filter(o => o.source === "prior-pcb" || o.source === "prior-input");
+    const rebuilt = await revision(accepted.revision, [...replay.snapshot.origins, ...history]);
+    if (!sameRevision(accepted.revision, rebuilt)) stale();
     const prior = replay.snapshot.data;
     const hash = await sha256(boardBytes);
-    if (hash !== prior.pcb.evidence.outputHash) {
+    if (hash !== accepted.outputHash || hash !== prior.pcb.evidence.outputHash) {
       throw new InvalidBoard("diverged", "Previous PCB differs from the supplied design and layout.",
         "Keep the edited PCB. Reconcile changes in the author inputs before regenerating.");
     }
@@ -158,9 +203,6 @@ export async function updateBoard(
       }
     }
     const retained = layout.placements.filter(p => design.components.some(c => c.id === p.component));
-    return await build(result.snapshot, { ...layout, placements: [...retained, ...extra] }, [
-      { source: sourceId("prior-pcb"), hash, format: "kicad_pcb", formatVersion: format },
-      { source: sourceId("prior-input"), hash: replay.snapshot.revision.manifest, format: "manifest", formatVersion: "1" },
-    ]);
+    return await build(result.snapshot, { ...layout, placements: [...retained, ...extra] }, accepted);
   } catch (error) { return failure(current, error); }
 }
