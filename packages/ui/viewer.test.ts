@@ -1,3 +1,4 @@
+import { checkScene } from "../scene/viewer.ts";
 import { verifyViewerAssets } from "./assets.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -11,7 +12,7 @@ before(() => {
   verifyViewerAssets();
 });
 
-for (const surface of ["illustration", "copper"]) for (const offline of [false,true]) {
+for (const surface of ["illustration", "copper", "scene"]) for (const offline of [false,true]) {
   test("production "+(offline?"offline document":"SPA")+" · "+surface, {timeout:90000}, async () => {
     await verifyRoute(surface,offline);
   });
@@ -58,8 +59,8 @@ async function verifyRoute(surface:string, offline:boolean) {
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
       assert.equal(await loc("#stage").evaluate(e=>e.getBoundingClientRect().left===0),width<=820);
-      if (surface==="copper") {
-        await checkCopper(page,shot);
+      if (surface==="copper" || surface==="scene") {
+        await (surface==="scene" ? checkScene : checkCopper)(page,shot);
         await page.close();
         assert.deepEqual(errors,[]);
         continue;
