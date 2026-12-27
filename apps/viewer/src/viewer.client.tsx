@@ -2,6 +2,7 @@ import { signal } from "@takazudo/zfb/zudo-react";
 import { mountClient } from "@takazudo/zfb/zudo-react/client";
 import { projectId, type ObjectId } from "../../../packages/contracts/index.ts";
 import { browserProject, Session, type Net, type Project } from "../../../packages/ui/project.ts";
+import { openCopper } from "./features/copper/index.ts";
 import { example } from "./demo.ts";
 
 const views = ["Board", "Schematic", "3D", "Checks"];
@@ -16,6 +17,8 @@ function Shell() {
     </header>
     <nav aria-label="Views" class="flex gap-control-gap">
       {views.map(name => <button data-command={name}>{name}</button>)}
+      <button data-command="Copper inspector" aria-haspopup="dialog" aria-label="Copper inspector"
+        title="Inspect PCB copper (C)">Copper</button>
     </nav>
     <section id="workspace">
       <aside>
@@ -43,7 +46,7 @@ function Shell() {
     <div id="popup" role="menu" aria-label="Actions" hidden />
     <dialog aria-label="Shortcuts">
       <h2>Shortcuts</h2>
-      <p>1–4　Switch views</p><p>/　Find a net or pin</p>
+      <p>1–4　Switch views</p><p>C　Copper inspector</p><p>/　Find a net or pin</p>
       <p>+ / −　Zoom　 ·　0　Fit</p><p>Drag or arrow keys　Pan drawing</p>
       <p>Shift + F10　Net actions</p><p>Esc　Dismiss or clear selection</p>
       <button data-command="close">Close</button>
@@ -202,7 +205,7 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
   const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
-    ["Switch view ›","Open JSON","Load example","Refresh","Shortcuts"];
+    ["Switch view ›","Copper inspector","Open JSON","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
     const button = node("button",action);
     button.dataset.command = action;
@@ -232,6 +235,18 @@ function run(action: string, id?: ObjectId) {
       const button = command(action), rect = button.getBoundingClientRect();
       return menu(button,rect.left,rect.bottom);
     }
+    case "Copper inspector": {
+      // The physical board has a separate identity from the illustration.
+      // Probe events are momentary. Never join unrelated projects by net name.
+      if (document.activeElement === document.body) command(action).focus();
+      openCopper(item => {
+        const { id, net, kind, ref, pin, layers } = item;
+        el("viewer").dispatchEvent(new CustomEvent("copper-probe", {
+          detail: { id, net, kind, ref, pin, layers: [...layers] },
+        }));
+      });
+      return;
+    }
     case "Shortcuts": return help.showModal();
     case "close": return help.close();
     case "open": case "Open JSON": return file.click();
@@ -257,6 +272,7 @@ document.addEventListener("pointerdown", event => {
 document.addEventListener("click", event => {
   const button = (event.target as Element).closest("button");
   const net = item(event);
+  if (button?.dataset.command === "Copper inspector" && !popup.contains(button)) button.focus();
   if (net) run("Inspect net", net.dataset.net as ObjectId);
   else if (button?.dataset.command) run(button.dataset.command, popup.contains(button) ? target : undefined);
 });
@@ -292,6 +308,7 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") { search.value = ""; list(); stage.focus(); }
     return;
   }
+  if (e.key.toLowerCase() === "c" && !e.repeat) { e.preventDefault(); return run("Copper inspector"); }
   const net = item(e);
   if (net && ((e.shiftKey && e.key === "F10") || e.key==="ContextMenu")) {
     e.preventDefault();

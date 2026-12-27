@@ -1,14 +1,23 @@
 import { verifyViewerAssets } from "./assets.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { chromium, webkit } from "playwright-core";
+import { chromium, webkit, type Page } from "playwright-core";
 import { example } from "../../apps/viewer/src/demo.ts";
 
-test("production SPA and self-contained offline document", { timeout: 90000 }, async () => {
+before(() => {
   execFileSync(process.execPath,["apps/viewer/build.mjs"],{stdio:"inherit"});
   verifyViewerAssets();
+});
+
+for (const surface of ["illustration", "copper"]) {
+  test("production SPA and self-contained offline document · "+surface, {timeout:90000}, async () => {
+    await verifyRoutes(surface);
+  });
+}
+
+async function verifyRoutes(surface:string) {
   const engine = process.env.VIEWER_WEBKIT === "1" ? webkit : chromium;
   const executablePath = engine === webkit ? process.env.WEBKIT_BIN : process.env.CHROME_BIN;
   const browser = await engine.launch(executablePath ? {executablePath} : {});
@@ -22,10 +31,11 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       page.on("pageerror",e => errors.push(e.message));
       page.on("console",m => { if(m.type()==="error") errors.push(m.text()); });
       const entry = offline ? "offline.html" : "index.html";
+      const routePath = offline ? "/offline.html" : "/";
       const origin = "http://localhost";
       await page.route("**/*",route => {
         const url = new URL(route.request().url());
-        if (url.origin !== origin || (url.pathname !== "/" &&
+        if (url.origin !== origin || (url.pathname !== routePath &&
           (offline || !/^\/assets\/(styles-[a-f0-9]+\.css|client\/viewer-[a-f0-9]+\.js)$/.test(url.pathname)))) {
           errors.push("Unexpected request");
           return route.abort();
@@ -34,7 +44,7 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
         return route.fulfill({body:readFileSync("apps/viewer/dist"+path),contentType:
           path.endsWith("css")?"text/css":path.endsWith("js")?"text/javascript":"text/html"});
       });
-      await page.goto(origin+"/");
+      await page.goto(origin+routePath);
       const loc = (selector:string) => page.locator(selector);
       const button = (name:string) => page.getByRole("button",{name,exact:true}).first();
       const press = (key:string) => page.keyboard.press(key);
@@ -45,6 +55,12 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
       assert.equal(await loc("#stage").evaluate(e=>e.getBoundingClientRect().left===0),width<=820);
+      if (surface==="copper") {
+        await checkCopper(page,shot);
+        await page.close();
+        assert.deepEqual(errors,[]);
+        continue;
+      }
       await shot("board");
       await button("PULSE").click();
       await button("Zoom in").click();
@@ -150,4 +166,115 @@ test("production SPA and self-contained offline document", { timeout: 90000 }, a
       assert.deepEqual(errors,[]);
     }
   } finally { await browser.close(); }
-});
+}
+
+async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
+  const trigger = page.getByRole("button",{name:"Copper inspector"});
+  const menu = page.getByRole("button",{name:"Application menu"});
+  const press = (key:string)=>page.keyboard.press(key);
+  const dialog = page.getByRole("dialog",{name:"Copper inspector"});
+  const button = (name:string)=>dialog.getByRole("button",{name,exact:true});
+  const svg = dialog.locator("svg");
+  const camera = ()=>svg.getAttribute("viewBox");
+  const details = dialog.locator(".details");
+  const connected = ()=>details.getByText("Connected in model").waitFor();
+  const focused = (control:typeof trigger)=>control.evaluate(e=>e===document.activeElement);
+  const closed = async (control:typeof trigger)=>{
+    await page.locator("dialog.copper").waitFor({state:"detached"});
+    assert.ok(await focused(control));
+  };
+  // Board and illustration have unrelated identities, even with shared pin labels.
+  await page.locator('#nets [data-net="pulse"]').click();
+  await page.getByRole("button",{name:"Zoom in"}).click();
+  const outer = page.locator("#stage svg");
+  const original = await outer.getAttribute("style");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await trigger.click();
+  await connected();
+  assert.ok(await focused(dialog.getByRole("searchbox")));
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
+  assert.equal(await svg.evaluate(e=>e.getBoundingClientRect().left===0),page.viewportSize()!.width<=820);
+  await shot("copper");
+  await button("B.Cu").click();
+  await page.locator("#viewer").evaluate(root=>{
+    root.addEventListener("copper-probe",event=>{
+      const {ref,pin,kind,net,layers} = (event as CustomEvent).detail;
+      root.setAttribute("data-test-probe",[ref,pin,kind,net,...layers].join("/"));
+    });
+  });
+  await dialog.getByLabel("To pad").selectOption({index:2});
+  assert.equal(await button("B.Cu").getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator("#viewer").getAttribute("data-test-probe"),"TP1/1/pad/GATE/B.Cu");
+  assert.match(await svg.locator("[data-selected] title").textContent()??"",/TP1\.1/);
+  await svg.focus();
+  await press("Shift+F10");
+  await dialog.getByRole("menuitem",{name:"Trace from pad"}).waitFor();
+  await press("Escape");
+  assert.ok(await focused(svg));
+  await button("Isolate").click();
+  await press("=");
+  const zoom = await camera();
+  await button("Simulate cut").click();
+  assert.match(await details.innerText(),/Open · 2 pad groups/);
+  assert.match(await details.innerText(),/No copper path/);
+  assert.equal(await svg.locator('[data-part="via"]').count(),0);
+  assert.equal(await dialog.locator(".legend small").count(),2);
+  await shot("copper-cut");
+  await button("Restore via").click();
+  await connected();
+  assert.equal(await camera(),zoom);
+  assert.equal(await svg.locator('[data-part="via"]').count(),1);
+  await button("Isolate").click();
+  await button("Fit").click();
+  await svg.locator('g[data-part="pad"]').filter({hasText:"J1.2"}).click();
+  assert.equal(await details.locator("h3").innerText(),"CLOCK");
+  assert.equal(await button("CLOCK · 2").getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator("#viewer").getAttribute("data-test-probe"),"J1/2/pad/CLOCK/F.Cu");
+
+  const load = (board:string)=>dialog.locator('input[type="file"]').setInputFiles({
+    name:"linked.kicad_pcb",mimeType:"text/plain",buffer:Buffer.from(board),
+  });
+  await load("incomplete");
+  await dialog.getByText(/^Invalid/).waitFor();
+  assert.equal(await svg.locator("g").count(),0);
+  await load(`(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal))
+    (net 1 "OTHER") (footprint "Test:Input" (property "Reference" "J1") (at 1 1) (layer "F.Cu")
+    (pad "2" smd rect (uuid "a640bf7b-352f-4a37-889b-7750ee499d29")
+    (at 0 0) (size 1 1) (layers "F.Cu") (net 1))
+    (pad "3" smd rect (at 8 0) (size 1 1) (layers "F.Cu") (net 1)))
+    (segment (start 1 1) (end 9 1) (layer "F.Cu") (width 0.25) (net 1)))`);
+  await svg.locator('[data-part="pad"]').first().click();
+  const position = await camera();
+  await page.evaluate(()=>{
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function() {
+      File.prototype.arrayBuffer = read;
+      return Promise.reject(Error("Incomplete save"));
+    };
+  });
+  await button("Refresh").click();
+  await dialog.getByText(/^Stale/).waitFor();
+  assert.equal(await camera(),position);
+  await shot("copper-stale");
+  await button("Refresh").click();
+  await dialog.getByText(/^linked.kicad_pcb/).waitFor();
+  assert.equal(await camera(),position);
+  assert.equal(await button("J1.2 · F.Cu").getAttribute("aria-pressed"),"true");
+  await press("Escape");
+  await closed(trigger);
+  assert.equal(await page.locator("#details h3").innerText(),"PULSE");
+  assert.equal(await outer.getAttribute("style"),original);
+
+  await menu.click();
+  await press("ArrowDown");
+  await press("Enter");
+  await connected();
+  await button("Close").click();
+  await closed(menu);
+  await page.locator("#stage").focus();
+  await press("c");
+  assert.equal(await dialog.getByRole("searchbox").inputValue(),"");
+  await connected();
+  await press("Escape");
+  await closed(page.locator("#stage"));
+}
