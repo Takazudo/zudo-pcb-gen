@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { circuitSchema } from "../circuit/index.ts";
 import { projectId, request } from "../contracts/index.ts";
 import { compileCircuit } from "./index.ts";
 
@@ -12,6 +13,21 @@ async function compile(name: string, bytes = fixture(name)) {
   assert.ok(result.ok, JSON.stringify(result.diagnostics));
   return result.snapshot;
 }
+
+test("consumers cannot make component values optional through the exported schema", async () => {
+  const component = circuitSchema.properties.components.items;
+  assert.throws(() => Array.prototype.pop.call(component.required), TypeError);
+  assert.equal(Reflect.set(component, "required", []), false);
+  assert.equal(Reflect.set(component.properties.value, "pattern", ".*"), false);
+
+  const input = JSON.parse(fixture("divider").toString());
+  delete input.components[0].value;
+  const result = await compileCircuit(ticket("divider"), Buffer.from(JSON.stringify(input)));
+  assert.equal(result.ok, false);
+  assert.ok(!("snapshot" in result));
+  assert.equal(result.diagnostics[0].code, "circuit.missing");
+  assert.match(result.diagnostics[0].message, /components\[0\].*Missing value/);
+});
 
 // Test-only reader for the emitted subset. Recover contacts from geometry,
 // without importing the layout, model, ID generator or compiler's pin map.

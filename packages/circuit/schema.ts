@@ -5,7 +5,7 @@ type Rule =
   | { type: "string"; enum: readonly string[] }
   | { type: "integer"; minimum: number; maximum: number }
   | { type: "array"; items: Rule; minItems: number; maxItems: number }
-  | { type: "object"; properties: Record<string, Rule>; required: string[]; additionalProperties: false };
+  | { type: "object"; properties: Record<string, Rule>; required: readonly string[]; additionalProperties: false };
 
 type Model<R> =
   R extends { properties: infer P } ? { readonly [K in keyof P]: Model<P[K]> } :
@@ -14,7 +14,7 @@ type Model<R> =
   R extends { type: "integer" } ? number : string;
 
 const record = <const P extends Record<string, Rule>>(properties: P) => ({
-  type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+  type: "object", properties, required: Object.keys(properties) as readonly string[], additionalProperties: false,
 } as const);
 const list = <const T extends Rule>(items: T, minItems: number, maxItems: number) =>
   ({ type: "array", items, minItems, maxItems } as const);
@@ -52,6 +52,14 @@ export const circuitSchema = {
     }), 0, 32),
   }),
 } as const;
+
+// Consumers and the validator share this schema, including nested rule arrays.
+function freezeSchema(value: unknown): void {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const child of Object.values(value)) freezeSchema(child);
+}
+freezeSchema(circuitSchema);
 
 export type Circuit = Model<typeof circuitSchema>;
 export type Component = Circuit["components"][number];
