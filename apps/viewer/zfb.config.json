@@ -1,0 +1,9 @@
+{
+  "outDir": "dist",
+  "wind": {
+    "spec": 1,
+    "reset": "none",
+    "strict": true,
+    "tokens": { "spacing": { "control-gap": "0.375rem" } }
+  }
+}

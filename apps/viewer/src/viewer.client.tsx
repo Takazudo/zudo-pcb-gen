@@ -1,0 +1,329 @@
+import { signal } from "@takazudo/zfb/zudo-react";
+import { mountClient } from "@takazudo/zfb/zudo-react/client";
+import { projectId, type ObjectId } from "../../../packages/contracts/index.ts";
+import { browserProject, Session, type Net, type Project } from "../../../packages/ui/project.ts";
+import { example } from "./demo.ts";
+
+const views = ["Board", "Schematic", "3D", "Checks"];
+const status = signal("Loading…");
+function Shell() {
+  return <main>
+    <header class="flex gap-control-gap">
+      <button data-command="menu" aria-label="Application menu" aria-haspopup="menu">☰</button>
+      <strong>Zudo PCB</strong><span id="title" />
+      <button data-command="open">Open JSON</button>
+      <input type="file" accept=".json" hidden id="file" />
+    </header>
+    <nav aria-label="Views" class="flex gap-control-gap">
+      {views.map(name => <button data-command={name}>{name}</button>)}
+    </nav>
+    <section id="workspace">
+      <aside>
+        <h2>Networks</h2>
+        <input id="search" type="search" aria-label="Find net or pin" placeholder="Find net or pin   /" />
+        <div id="nets" />
+      </aside>
+      <article>
+        <div id="tools" class="flex gap-control-gap">
+          <button data-command="F.Cu">F.Cu</button>
+          <button data-command="B.Cu">B.Cu</button>
+          <button data-command="isolate">Isolate</button>
+          <button data-command="out" aria-label="Zoom out">−</button>
+          <button data-command="fit" aria-label="Fit drawing">100%</button>
+          <button data-command="in" aria-label="Zoom in">+</button>
+        </div>
+        <div id="stage" tabindex={0} aria-label="Drawing" />
+      </article>
+      <aside id="inspector"><h2>Inspector</h2><div id="details" /></aside>
+    </section>
+    <footer class="flex gap-control-gap">
+      <button data-command="refresh">Refresh</button>
+      <output>{status}</output><small>Read only</small>
+    </footer>
+    <div id="popup" role="menu" aria-label="Actions" hidden />
+    <dialog aria-label="Shortcuts">
+      <h2>Shortcuts</h2>
+      <p>1–4　Switch views</p><p>/　Find a net or pin</p>
+      <p>+ / −　Zoom　 ·　0　Fit</p><p>Drag or arrow keys　Pan drawing</p>
+      <p>Shift + F10　Net actions</p><p>Esc　Dismiss or clear selection</p>
+      <button data-command="close">Close</button>
+    </dialog>
+  </main>;
+}
+
+mountClient(<Shell />, document.getElementById("viewer")!);
+const el = (id: string) => document.getElementById(id)!;
+const stage = el("stage"), popup = el("popup"), search = el("search") as HTMLInputElement;
+const file = el("file") as HTMLInputElement;
+const help = document.querySelector("dialog")!;
+const session = new Session();
+let view = views[0]!, isolated = false;
+const hidden = new Set<string>();
+const home = () => ({ x: 0, y: 0, zoom: 1 });
+const cameras = new Map(views.map(name => [name, home()]));
+const camera = () => cameras.get(view)!;
+const nets = () => session.snapshot?.data.nets ?? [];
+const current = () => nets().find(net => net.id === session.selected);
+const command = (name: string) => document.querySelector<HTMLButtonElement>('[data-command="'+name+'"]')!;
+function node(tag: string, text: string) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  return item;
+}
+function netButton(net: Net) {
+  const button = node("button", net.name);
+  button.dataset.net = net.id;
+  button.dataset.layer = net.layer;
+  button.title = net.name;
+  button.setAttribute("aria-pressed", String(net.id === session.selected));
+  return button;
+}
+function list() {
+  const query = search.value.trim().toLowerCase();
+  const matches = nets().filter(net => [net.name, ...net.pins.map(pin => pin.label)]
+    .some(text => text.toLowerCase().includes(query)));
+  el("nets").replaceChildren(...matches.map(netButton));
+  if (!matches.length) el("nets").append(node("p", query ? "No matches" : "No nets"));
+}
+
+function svg(tag: string, attrs: Record<string,string|number>, text = "") {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, String(value));
+  element.textContent = text;
+  return element;
+}
+function transform() {
+  const { x, y, zoom } = camera();
+  const drawing = stage.querySelector("svg");
+  if (drawing) drawing.style.transform = "translate("+x+"px,"+y+"px) scale("+zoom+")";
+  command("fit").textContent = Math.round(zoom*100) + "%";
+}
+function draw() {
+  stage.replaceChildren();
+  const board = view === "Board";
+  el("tools").hidden = !board && view !== "Schematic";
+  for (const layer of ["F.Cu","B.Cu"]) {
+    command(layer).hidden = !board;
+    command(layer).setAttribute("aria-pressed", String(!hidden.has(layer)));
+  }
+  command("isolate").disabled = !current();
+  command("isolate").setAttribute("aria-pressed", String(isolated));
+  if (!session.snapshot) return stage.append(node("p", session.status));
+  if (view === "3D") return stage.append(node("p", "3D unavailable · This snapshot has no model."));
+  if (view === "Checks") {
+    const report = node("section", "Snapshot loaded · Electrical and board checks have not run.");
+    for (const d of session.diagnostics) report.append(node("p", d.code+" · "+d.message));
+    return stage.append(report);
+  }
+  if (!nets().length) return stage.append(node("p","Empty project · No nets to display"));
+  const sheet = svg("svg", { viewBox: "0 0 720 480", "aria-label": view });
+  const frame = svg("g", { transform: "translate(40 40)" });
+  sheet.append(frame);
+  if (board) {
+    frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
+    for (const x of [30,610]) for (const y of [30,370])
+      frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
+  }
+  let count = 0;
+  nets().forEach((net, i) => {
+    const selected = session.selected === net.id;
+    if ((isolated && !selected) || (board && hidden.has(net.layer))) return;
+    count++;
+    const row = 400*(i+.5)/nets().length;
+    const pins = net.pins.map((pin,index) => board ? pin : {
+      ...pin, x: 64 + 512*index/(net.pins.length-1), y: row,
+    });
+    const group = svg("g", { "data-net":net.id, "data-layer":net.layer,
+      "aria-label":net.name, "aria-pressed":String(selected), role:"button", tabindex:0 });
+    group.append(svg("title",{},net.name.slice(0,20)));
+    group.append(svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
+      fill:"none",stroke:"currentColor","stroke-width":board?10:4,"stroke-linejoin":"round" }));
+    for (const pin of pins) {
+      group.append(svg("circle", { cx:pin.x, cy:pin.y, r:board?16:8, fill:"#142330",
+        stroke:board?"#edc383":"currentColor","stroke-width":board?9:3 }));
+      group.append(svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12)));
+    }
+    if (!board) group.append(svg("text",{x:135,y:row+22},net.name.slice(0,20)));
+    frame.append(group);
+  });
+  stage.append(count ? sheet : node("p","No visible nets · Check layers or isolation"));
+}
+
+function render() {
+  const focus = document.activeElement;
+  const id = focus?.getAttribute("data-net");
+  const parent = focus && stage.contains(focus) ? stage : el("nets");
+  const net = current();
+  if (!net) isolated = false;
+  status.value = session.status;
+  document.querySelector("output")!.title = session.status;
+  el("title").textContent = session.snapshot?.data.title ?? "Snapshot";
+  el("title").title = el("title").textContent!;
+  for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
+  list();
+  draw();
+  // Empty, loading and unavailable views also have a current camera.
+  transform();
+  const details = el("details");
+  details.replaceChildren();
+  if (net) {
+    details.append(node("h3", net.name),node("p",net.layer+" · "+net.pins.length+" pins"),
+      node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
+  } else details.append(node("p","Select a net to inspect its pins."));
+  if (id) (parent.querySelector<HTMLElement>('[data-net="'+id+'"]') ?? stage).focus({preventScroll:true});
+}
+function open(project: Project) {
+  search.value = "";
+  hidden.clear();
+  for (const name of views) cameras.set(name, home());
+  void session.open(project);
+}
+const demo = browserProject(projectId("demo"), async () => new TextEncoder().encode(example).buffer);
+file.onchange = () => {
+  const source = file.files?.[0];
+  file.value = "";
+  if (source) open(browserProject(projectId("import"), async () => {
+    if (source.size > 1024*1024) throw Error("Snapshot exceeds 1 MiB");
+    return source.arrayBuffer();
+  }));
+};
+search.oninput = list;
+
+let opener: HTMLElement | SVGElement = stage;
+let target: ObjectId | undefined;
+let nested = false;
+function dismiss(restore = true) {
+  if (popup.hidden) return;
+  popup.hidden = true;
+  if (restore) (opener.isConnected ? opener : stage).focus();
+}
+function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false) {
+  nested = sub;
+  opener = anchor;
+  target = anchor.dataset.net as ObjectId | undefined;
+  const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
+    ["Switch view ›","Open JSON","Load example","Refresh","Shortcuts"];
+  popup.replaceChildren(...actions.map(action => {
+    const button = node("button",action);
+    button.dataset.command = action;
+    button.setAttribute("role","menuitem");
+    return button;
+  }));
+  popup.hidden = false;
+  popup.style.left = Math.max(4,Math.min(x,innerWidth-popup.offsetWidth-4))+"px";
+  popup.style.top = Math.max(4,Math.min(y,innerHeight-popup.offsetHeight-4))+"px";
+  popup.querySelector("button")!.focus();
+}
+function run(action: string, id?: ObjectId) {
+  if (action === "Switch view ›") return menu(opener,popup.offsetLeft,popup.offsetTop,true);
+  dismiss();
+  if (id) {
+    const net = nets().find(candidate => candidate.id === id);
+    if (!net) return;
+    session.selected = net.id;
+    // Explicit navigation reveals only the target layer. A view switch or
+    // refresh alone must never override the user's layer choices.
+    if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
+      hidden.delete(net.layer);
+  }
+  if (views.includes(action)) view = action;
+  switch (action) {
+    case "menu": {
+      const button = command(action), rect = button.getBoundingClientRect();
+      return menu(button,rect.left,rect.bottom);
+    }
+    case "Shortcuts": return help.showModal();
+    case "close": return help.close();
+    case "open": case "Open JSON": return file.click();
+    case "Load example": return open(demo);
+    case "refresh": case "Refresh": return void session.refresh();
+    case "Show on board": view = "Board"; break;
+    case "Show on schematic": view = "Schematic"; break;
+    case "clear": session.selected = undefined; break;
+    case "isolate": isolated = !isolated; break;
+    case "F.Cu": case "B.Cu": hidden.has(action) ? hidden.delete(action) : hidden.add(action); break;
+    case "fit": cameras.set(view,home()); return transform();
+    case "in": case "out":
+      camera().zoom = Math.min(8,Math.max(.25,camera().zoom*(action === "in" ? 1.25 : .8)));
+      return transform();
+  }
+  render();
+}
+
+const item = (event: Event) => (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
+document.addEventListener("pointerdown", event => {
+  if (!popup.contains(event.target as Node)) dismiss(false);
+});
+document.addEventListener("click", event => {
+  const button = (event.target as Element).closest("button");
+  const net = item(event);
+  if (net) run("Inspect net", net.dataset.net as ObjectId);
+  else if (button?.dataset.command) run(button.dataset.command, popup.contains(button) ? target : undefined);
+});
+document.addEventListener("contextmenu", event => {
+  const net = item(event);
+  if (!net) return;
+  event.preventDefault();
+  menu(net,event.clientX,event.clientY);
+});
+window.addEventListener("resize", () => dismiss());
+document.addEventListener("keydown", e => {
+  if (help.open || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!popup.hidden) {
+    const entries = [...popup.querySelectorAll("button")];
+    const index = entries.findIndex(b => b === document.activeElement);
+    if (e.key === "Tab") return dismiss();
+    if (["Escape","ArrowLeft"].includes(e.key)) {
+      e.preventDefault();
+      if (nested) menu(opener,popup.offsetLeft,popup.offsetTop);
+      else dismiss();
+    } else if (["ArrowDown","ArrowUp","Home","End"].includes(e.key)) {
+      e.preventDefault();
+      const next = e.key==="Home"?0:e.key==="End"?-1:index+(e.key==="ArrowDown"?1:-1);
+      entries[(next+entries.length)%entries.length]!.focus();
+    } else if (e.key==="ArrowRight" && !nested && !target && index===0) run("Switch view ›");
+    return;
+  }
+  if (e.target === search) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      el("nets").querySelector("button")?.click();
+    }
+    if (e.key === "Escape") { search.value = ""; list(); stage.focus(); }
+    return;
+  }
+  const net = item(e);
+  if (net && ((e.shiftKey && e.key === "F10") || e.key==="ContextMenu")) {
+    e.preventDefault();
+    const rect = net.getBoundingClientRect();
+    return menu(net,rect.left,rect.bottom);
+  }
+  if (net instanceof SVGElement && ["Enter"," "].includes(e.key)) {
+    e.preventDefault();
+    return run("Inspect net",net.dataset.net as ObjectId);
+  }
+  if (e.key === "/") { e.preventDefault(); return search.focus(); }
+  const keys: Record<string,string> = {Escape:"clear","+":"in","=":"in","-":"out","0":"fit"};
+  const action = keys[e.key] ?? views[Number(e.key)-1];
+  if (action) run(action);
+  if (stage.contains(e.target as Node) && e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    camera().x += e.key==="ArrowLeft"?-24:e.key==="ArrowRight"?24:0;
+    camera().y += e.key==="ArrowUp"?-24:e.key==="ArrowDown"?24:0;
+    transform();
+  }
+});
+stage.onwheel = e => { e.preventDefault(); run(e.deltaY<0?"in":"out"); };
+stage.onpointerdown = e => {
+  if (e.button || item(e)) return;
+  stage.setPointerCapture(e.pointerId);
+  const {x,y} = camera();
+  stage.onpointermove = move => {
+    camera().x = x+move.clientX-e.clientX;
+    camera().y = y+move.clientY-e.clientY;
+    transform();
+  };
+  stage.onlostpointercapture = () => { stage.onpointermove = null; };
+};
+session.changed = () => { dismiss(); render(); };
+open(demo);
