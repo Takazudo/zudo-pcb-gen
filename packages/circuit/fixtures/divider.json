@@ -1,0 +1,34 @@
+{
+  "version": "1",
+  "project": "divider",
+  "symbols": [
+    {"id":"res", "kind":"resistor", "pins":[
+      {"id":"a","number":"1","type":"passive"},
+      {"id":"b","number":"2","type":"passive"}
+    ]},
+    {"id":"point", "kind":"testpoint", "pins":[{"id":"tip","number":"1","type":"passive"}]}
+  ],
+  "footprints": [
+    {"id":"chip","libraryId":"Resistor_SMD:R_0805_2012Metric","pads":["1","2"]},
+    {"id":"probe","libraryId":"TestPoint:TestPoint_Pad_D1.0mm","pads":["1"]}
+  ],
+  "components": [
+    {"id":"upper","ref":"R1","symbol":"res","footprint":"chip","value":"10k"},
+    {"id":"lower","ref":"R2","symbol":"res","footprint":"chip","value":"10k"},
+    {"id":"input","ref":"TP1","symbol":"point","footprint":"probe","value":"IN"},
+    {"id":"return","ref":"TP2","symbol":"point","footprint":"probe","value":"GND"},
+    {"id":"tap","ref":"TP3","symbol":"point","footprint":"probe","value":"OUT"}
+  ],
+  "nets": [
+    {"id":"supply","name":"IN","terminals":[
+      {"component":"input","pin":"tip"}, {"component":"upper","pin":"a"}
+    ]},
+    {"id":"middle","name":"OUT","terminals":[
+      {"component":"upper","pin":"b"}, {"component":"lower","pin":"a"}, {"component":"tap","pin":"tip"}
+    ]},
+    {"id":"ground","name":"GND","terminals":[
+      {"component":"lower","pin":"b"}, {"component":"return","pin":"tip"}
+    ]}
+  ],
+  "constraints": [{"id":"tap-limit","net":"middle","maxPins":3}]
+}

@@ -1,0 +1,12 @@
+{
+  "divider.json": {
+    "kind": "synthetic",
+    "recipe": "Hand-author two equal resistors in series with a numbered probe on each of the three nodes.",
+    "sha256": "deaca0cf305070b53e684674e59a46e9332d167bdcfe6d116ab364b3ee6202a0"
+  },
+  "parallel.json": {
+    "kind": "synthetic",
+    "recipe": "Place a resistor and capacitor across two named nodes, with the resistor pin order reversed.",
+    "sha256": "b099e5ac306adc29cc9716212919af38f503f0897a4a7f17091eb2c2fda9b4e6"
+  }
+}
