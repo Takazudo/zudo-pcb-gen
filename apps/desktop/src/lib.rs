@@ -185,8 +185,30 @@ mod tests {
         })
         .unwrap();
         assert!(project.read().is_err());
+
+        // FSEvents can deliver creation/metadata events for the temporary
+        // root after registration. Require a full quiet interval before the
+        // sibling write, and fail if the watcher disconnects or never settles.
+        let quiet = Duration::from_millis(500);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let baseline = loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "watcher did not settle"
+            );
+            let generation = project.generation();
+            match rx.recv_timeout(quiet) {
+                Ok(()) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) if generation == project.generation() => {
+                    break generation;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("watcher disconnected"),
+            }
+        };
         fs::write(&stage, b"first").unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(rx.recv_timeout(quiet), Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(project.generation(), baseline);
         let update = |action: &dyn Fn(), expected: &str| {
             // Drain trailing events before requiring a fresh invalidation.
             while rx.recv_timeout(Duration::from_millis(150)).is_ok() {}
