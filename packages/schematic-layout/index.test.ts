@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { objectId } from "../contracts/index.ts";
 import { imported, pairBoard, type CircuitSheet } from "./source.ts";
-import { layout, bundles } from "./index.ts";
-import { compile, exported, sequencer } from "./examples.ts";
+import { layout, bundles, circuitPages } from "./index.ts";
+import { compile, exported, sequencer, backplane } from "./examples.ts";
 
 // Reconstruct the painted terminal sets from coordinates alone, without
 // reading the rows' net assignments or consulting the board pairing code.
@@ -91,4 +91,35 @@ test("sparse buses retain identifiers, indices and duplicate display names", () 
   const signals = ["S[10]","S[2]","S[2]","A[1]"].map((name,i) => ({id:objectId("s"+i),name}));
   assert.deepEqual(bundles(signals).map(g => [g.bus,...g.members.map(n => n.id)]),
     [["S","s1","s2","s0"],[null,"s3"]]);
+});
+
+test("large imported sheets preserve every electrical assignment across page boundaries", async () => {
+  const {sheet} = await backplane();
+  const before = structuredClone(sheet);
+  const pages = circuitPages(sheet);
+  assert.equal(pages.length,64);
+  const actual = pages.flatMap(page => {
+    assert.ok(layout(page).height<600 && layout(page).width<=560);
+    return connections(page);
+  });
+  const expected = Array.from({length:64},(_,j) => Array.from({length:8},(_,i)=>
+    "LINK["+(i+1)+"] J"+(j+1)+"."+(i+1))).flat();
+  assert.deepEqual(actual.sort(),expected.sort());
+  const solo = circuitPages(sheet,sheet.nets[2]!.id);
+  assert.equal(solo.length,64);
+  assert.deepEqual(solo.flatMap(page => connections(page,sheet.nets[2]!.id)).sort(),
+    expected.filter(row=>row.startsWith("LINK[3]")));
+  assert.deepEqual(sheet,before);
+});
+
+test("a large symbol retains its pin identities when split, including isolated later pages", async () => {
+  const {sheet} = await backplane();
+  const pins = sheet.parts.slice(0,3).flatMap(part=>part.pins)
+    .map((pin,i)=>({...pin,number:String(i+1),net:sheet.nets[i<16?0:1]!.id}));
+  const input = {parts:[{...sheet.parts[0]!,pins}],nets:sheet.nets.slice(0,2)};
+  const pages = circuitPages(input);
+  assert.deepEqual(pages.flatMap(p=>p.parts.flatMap(part=>part.pins)),pins);
+  const isolated = circuitPages(input,input.nets[1]!.id);
+  assert.equal(isolated.length,1);
+  assert.deepEqual(isolated[0]!.parts[0]!.pins,pins.slice(16));
 });

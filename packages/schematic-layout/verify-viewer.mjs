@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
-import { sequencer, compile } from "./examples.ts";
+import { sequencer, compile, backplane } from "./examples.ts";
 import { pairBoard } from "./source.ts";
 
 const engine = process.env.VIEWER_WEBKIT ? webkit : chromium;
@@ -24,9 +24,9 @@ cpSync(root+"/apps/viewer/dist",root+"/before",{recursive:true});
 // Create same-snapshot board projections for these examples only. Lines in
 // the existing board illustration indicate logical membership, never copper.
 const samples = {};
-for (const key of ["divider","parallel","sequencer"]) {
-  const {sheet, board} = key==="sequencer" ? await sequencer() : await compile(key);
-  const pair = pairBoard(sheet,board,key==="sequencer"?"exact":"local");
+for (const key of ["divider","parallel","sequencer","backplane"]) {
+  const {sheet, board} = key==="sequencer" ? await sequencer() : key==="backplane" ? await backplane() : await compile(key);
+  const pair = pairBoard(sheet,board,["sequencer","backplane"].includes(key)?"exact":"local");
   const pads = board.footprints.flatMap(fp => fp.pads);
   const project = axis => {
     const coords = pads.map(p => p.centre[axis]);
@@ -34,26 +34,53 @@ for (const key of ["divider","parallel","sequencer"]) {
     return point => 60+(point-min)/Math.max(span,1)*(axis==="x"?520:280);
   };
   const x = project("x"), y = project("y");
-  const nets = sheet.nets.map(net => ({
-    ...net, layer:"F.Cu",
-    pins:sheet.parts.flatMap(part => part.pins.filter(p => p.net===net.id).flatMap(pin =>
-      pair.onBoard(pin).map(pad => {
+  // The inspector and search use exactly one entry per logical terminal.
+  // Only the board paint pass expands a contact into its physical lands.
+  const lands = Object.create(null);
+  const nets = sheet.nets.map(net => {
+    const physical = lands[net.id] = [];
+    const pins = sheet.parts.flatMap(part => part.pins.filter(p => p.net===net.id).map(pin => {
+      const matches = pair.onBoard(pin);
+      assert.ok(matches.length);
+      const centres = matches.map(pad => {
         assert.equal(pair.onSheet(pad),pin);
         return {label:part.ref+"."+pin.number,x:x(pad.centre.x),y:y(pad.centre.y)};
-      }))),
-  }));
-  samples[key] = {sheet,json:JSON.stringify({version:1,title:key,nets})};
+      });
+      physical.push(...centres);
+      return centres[0];
+    }));
+    return {...net,layer:"F.Cu",pins};
+  });
+  samples[key] = {sheet,lands,json:JSON.stringify({version:1,title:key,nets})};
 }
 const original = readFileSync(client,"utf8");
 const marker = '  const sheet = svg("svg",';
-assert.equal(original.split(marker).length,2);
+const boardPins = "const pins = net.pins.map(";
+const start = "\nopen(demo);";
+for (const token of [marker,boardPins,start]) assert.equal(original.split(token).length,2);
+// A result owns its own binding. Session alone decides which result wins.
+// Never infer a structured sheet from the query, filename or net IDs after open.
 writeFileSync(client,`import { renderDrawing, renderCircuit } from "./features/schematic/index.ts";
-const samples = ${JSON.stringify(samples)};
-const sample = samples[location.search.slice(1)];
-` + original.replace(marker,`  if (!board) return stage.append(sample
-    ? renderCircuit(sample.sheet,session.selected,isolated)
+const bindings = new WeakMap();
+` + original.replace(marker,`  const binding = bindings.get(session.snapshot);
+  if (!board) return stage.append(binding
+    ? renderCircuit(binding.sheet,session.selected,isolated,binding.cursor)
     : renderDrawing(nets(),session.selected,isolated));
-${marker}`).replace("encode(example)","encode(sample?.json ?? example)"));
+${marker}`).replace(boardPins,"const pins = (binding?.lands[net.id] ?? net.pins).map(")
+  .replace(start,`
+const samples = ${JSON.stringify(samples)};
+const key = location.search.slice(1);
+if (Object.hasOwn(samples,key)) {
+  const sample = samples[key];
+  const source = browserProject(projectId("fixture"),async () => new TextEncoder().encode(sample.json).buffer);
+  open({id:source.id,async read(ticket,signal) {
+    const result = await source.read(ticket,signal);
+    // Test-only barrier to release an old, successful read after replacement.
+    if (window.fixtureRead) await window.fixtureRead();
+    if (result.ok) bindings.set(result.snapshot,{sheet:sample.sheet,lands:sample.lands,cursor:{}});
+    return result;
+  }});
+} else open(demo);`));
 build();
 const browser = await engine.launch(executablePath ? {executablePath} : {});
 console.log(engine.name(), browser.version());
@@ -83,6 +110,7 @@ async function verify(width,offline) {
   });
   const loc = s => page.locator(s);
   const btn = name => page.getByRole("button",{name,exact:true}).first();
+  const transform = () => loc("#stage svg").evaluate(e=>e.style.transform);
   const press = key => page.keyboard.press(key);
   const upload = data => loc("#file").setInputFiles({name:"test.json",mimeType:"application/json",
     buffer:Buffer.from(typeof data==="string"?data:JSON.stringify(data))});
@@ -126,6 +154,104 @@ async function verify(width,offline) {
     }
     await shot(before?"before":"after");
   }
+  await page.goto(url+"?sequencer");
+  const ground = loc('#stage g[aria-label="GND"]');
+  await ground.waitFor();
+  assert.equal(await ground.locator("circle").count(),3);
+  for (const index of [1,2]) {
+    await ground.locator("circle").nth(index).click();
+    assert.match(await loc("#details p").textContent(),/2 pins$/);
+    assert.deepEqual(await loc("#details div").allTextContents(),["J5.4","J6.4"]);
+  }
+  await btn("Schematic").click();
+  assert.equal(await ground.locator("[data-contact]").count(),2);
+  await shot("logical-ground");
+
+  // Hold the old structured refresh across an open. The release is an
+  // actual successful read that finishes after the replacement is accepted.
+  await page.evaluate(() => {
+    window.fixtureRead = () => new Promise(resolve => { window.releaseOld = resolve; });
+  });
+  await btn("Refresh").click();
+  await page.waitForFunction(()=>!!window.releaseOld);
+  await page.getByText("Refreshing…").waitFor();
+  const replacement = {version:1,title:"Replacement",nets:[
+    {id:"import:0",name:"VIBRATO",layer:"B.Cu",pins:[{label:"X.1",x:60,y:80},{label:"Y.1",x:280,y:80}]},
+  ]};
+  await upload(replacement);
+  await loc("#title").filter({hasText:"Replacement"}).waitFor();
+  assert.equal(await loc("#stage [data-symbol]").count(),0);
+  assert.equal(await loc("#stage [aria-pressed=true]").count(),0);
+  await btn("VIBRATO").click();
+  await page.evaluate(async () => {
+    window.releaseOld();
+    // Drain the pending read and Session continuation before asserting UI state.
+    await new Promise(done=>requestAnimationFrame(done));
+  });
+  assert.equal(await loc("output").textContent(),"Current");
+  assert.equal(await loc("#title").textContent(),"Replacement");
+  const current = loc('#stage [aria-pressed=true]');
+  assert.equal(await current.getAttribute("aria-label"),"VIBRATO");
+  assert.equal(await current.locator("[data-port]").count(),2);
+  assert.deepEqual(await loc("#details div").allTextContents(),["X.1","Y.1"]);
+  await shot("replacement");
+  await btn("Board").click();
+  assert.equal(await current.locator("circle").first().getAttribute("cx"),"60");
+  await btn("Refresh").click();
+  await page.getByText("Current",{exact:true}).waitFor();
+  await btn("Schematic").click();
+  assert.equal(await current.getAttribute("aria-label"),"VIBRATO");
+  await btn("Application menu").click();
+  await page.getByRole("menuitem",{name:"Load example"}).click();
+  await loc("#stage [data-net=pulse]").waitFor();
+  assert.equal(await loc("#stage [data-symbol]").count(),0);
+
+  await page.goto(url+"?backplane");
+  await loc("#stage svg").waitFor();
+  await btn("Schematic").click();
+  const picker = page.getByRole("combobox",{name:"Schematic page"});
+  assert.equal(await picker.locator("option").count(),64);
+  await btn("Next schematic page").click();
+  assert.equal(await picker.inputValue(),"1");
+  await btn("Previous schematic page").focus();
+  await press("Enter");
+  assert.equal(await picker.inputValue(),"0");
+  assert.ok(await picker.evaluate(el=>el===document.activeElement));
+  await picker.selectOption("63");
+  await loc('#stage text[aria-label="J64"]').waitFor();
+  assert.equal(await loc("#stage [data-contact]").count(),8);
+  assert.equal(await loc('#stage [aria-label="63 terminals on other pages"]').count(),8);
+  await loc('#stage g[aria-label="LINK[4]"] circle').first().click();
+  assert.equal(await picker.inputValue(),"63");
+  assert.match(await loc("#details p").textContent(),/64 pins$/);
+  assert.equal(await overlaps(),0);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await shot("large");
+  for (let i=0;i<3;i++) await btn("Zoom in").click();
+  const size = await current.locator("[data-contact] text").first().evaluate(el => {
+    const box = el.getBoundingClientRect(), viewport = el.closest("svg").parentElement.getBoundingClientRect();
+    if (box.left<viewport.left || box.right>viewport.right || box.top<viewport.top || box.bottom>viewport.bottom)
+      throw Error("Selected signal label clipped");
+    return parseFloat(getComputedStyle(el).fontSize)*el.getScreenCTM().a;
+  });
+  assert.ok(size>=14,"Signal text at 195% was "+size+" CSS px");
+  console.log("Label",width,route,size);
+  await shot("large-zoom");
+  const zoom = await transform();
+  await picker.selectOption("31");
+  assert.equal(await transform(),zoom);
+  await btn("Fit drawing").click();
+  await btn("Isolate").click();
+  assert.equal(await picker.inputValue(),"31");
+  assert.equal(await current.getAttribute("aria-label"),"LINK[4]");
+  assert.equal(await loc("#stage [data-contact]").count(),1);
+  await picker.selectOption("0");
+  await loc('#stage text[aria-label="J1"]').waitFor();
+  await page.goto(url);
+  await loc("#stage svg").waitFor();
+  await btn("Schematic").click();
+  await upload(dense);
+  await loc("#stage [data-net=s11]").waitFor();
   const last = loc("#stage [data-net=s11]");
   await last.focus();
   await press("Enter");
@@ -139,7 +265,6 @@ async function verify(width,offline) {
   await btn("Zoom in").click();
   await loc("#stage").focus();
   await press("ArrowRight");
-  const transform = () => loc("#stage svg").evaluate(e=>e.style.transform);
   const saved = await transform();
   assert.match(saved,/24px.*1.25/);
   await btn("Board").click();

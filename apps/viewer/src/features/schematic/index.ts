@@ -1,6 +1,6 @@
 import type { ObjectId } from "../../../../../packages/contracts/index.ts";
 import type { Net } from "../../../../../packages/ui/project.ts";
-import { bundles, layout, type CircuitSheet, type Signal } from "../../../../../packages/schematic-layout/index.ts";
+import { bundles, circuitPages, layout, type CircuitSheet, type Signal } from "../../../../../packages/schematic-layout/index.ts";
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,string|number>, text = "") {
   const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -126,7 +126,7 @@ export function renderDrawing(nets: readonly Net[], selected: ObjectId | undefin
 
 // Structured designs keep each symbol intact, even in a single-net view.
 // Disabled terminals stay visible, with no conductor on the hidden side.
-export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false) {
+function renderPage(sheet:CircuitSheet,selected:ObjectId|undefined,isolated:boolean,totals:Map<ObjectId,number>) {
   const plan = layout(sheet,isolated ? selected : undefined);
   const result = page(plan.width,plan.height);
   const ink = "var(--muted, #a5b6c7)";
@@ -135,7 +135,7 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
     const y = rows[0]!.y;
     const center = top+height/2;
     body.append(svg("rect",{x:12,y:top,width:166,height,rx:5,fill:"var(--panel, #19232e)",stroke:"var(--line)"}),
-      label(22,center-3,part.ref,108,15),label(22,center+14,part.value,108,13,"start",ink));
+      label(22,center-6,part.ref,108,15),label(22,center+15,part.value,108,13,"start",ink));
     if (part.kind === "resistor" || part.kind === "capacitor") {
       const path = part.kind === "resistor"
         ? "v9h-6v20h12v-20h-6m0 20v9" : "v16h-10h20m0 6h-20h10v16";
@@ -160,6 +160,8 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   for (const {signal,taps,x,from,to} of plan.wires.toSorted((a,b) => a.x-b.x)) {
     const group = target(signal,selected);
     group.setAttribute("data-circuit-net","");
+    const elsewhere = totals.get(signal.id)! - taps.length;
+    const nameWidth = elsewhere ? 102 : 156;
     if (from !== to) group.append(stroke("M"+x+" "+from+"V"+to,signal.id === selected ? 3 : 2));
     for (const {pin,y} of taps) {
       const port = svg("g",{"data-contact":pin.id});
@@ -167,11 +169,84 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
       port.append(stroke("M184 "+y+"H"+(x-6),9,"#101924"),
         stroke(wire,signal.id === selected ? 3 : 2),
         svg("circle",{cx:178,cy:y,r:4,fill:"currentColor"}),
-        label(194,y-6,signal.name,156,14,"start","currentColor"));
+        label(194,y-6,signal.name,nameWidth,elsewhere ? 16 : 14,"start","currentColor"));
+      if (elsewhere) {
+        const note = label(352,y-6,"+"+elsewhere,52,13,"end",ink);
+        const description = elsewhere+" terminals on other pages";
+        note.setAttribute("aria-label",description);
+        note.querySelector("title")!.textContent = description;
+        port.append(note);
+        if (y===to) port.append(stroke("M"+(x-6)+" "+(y-5)+"l6 5 -6 5"));
+      }
       if (y>from && y<to) port.append(svg("circle",{cx:x,cy:y,r:4,fill:"currentColor"}));
       group.append(port);
     }
     result.append(group);
   }
   return result;
+}
+
+// The host owns a cursor per accepted snapshot. Share it across redraws of
+// that snapshot only. All navigation controls stay outside the zoomed SVG.
+export type PageCursor = { anchor?: ObjectId };
+
+export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false,cursor:PageCursor={}) {
+  const pages = circuitPages(sheet,isolated ? selected : undefined);
+  const totals = new Map<ObjectId,number>();
+  for (const part of sheet.parts) for (const pin of part.pins)
+    totals.set(pin.net,(totals.get(pin.net) ?? 0)+1);
+  if (pages.length<2) return renderPage(pages[0] ?? sheet,selected,isolated,totals);
+
+  const frame = document.createElement("div");
+  frame.style.cssText = "width:100%;height:100%;min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr)";
+  const controls = document.createElement("div");
+  controls.style.cssText = "display:flex;gap:var(--gap);padding:var(--gap);background:var(--panel)";
+  controls.setAttribute("role","group");
+  controls.setAttribute("aria-label","Schematic pages");
+  controls.onpointerdown = e => e.stopPropagation();
+  controls.onwheel = e => e.stopPropagation();
+  const viewport = document.createElement("div");
+  viewport.style.cssText = "overflow:hidden;min-width:0;min-height:0";
+  frame.append(controls,viewport);
+  const previous = document.createElement("button");
+  previous.textContent = "‹";
+  previous.setAttribute("aria-label","Previous schematic page");
+  const next = document.createElement("button");
+  next.textContent = "›";
+  next.setAttribute("aria-label","Next schematic page");
+  const picker = document.createElement("select");
+  picker.setAttribute("aria-label","Schematic page");
+  picker.style.cssText = "flex:1;min-width:0;font:inherit;color:inherit;background:var(--panel)";
+  picker.onkeydown = e => e.stopPropagation();
+  const hasSelection = (p:CircuitSheet) => p.nets.some(net=>net.id===selected);
+  pages.forEach((p,i) => {
+    const names = p.parts.map(part => part.ref).join(", ");
+    picker.add(new Option((i+1)+" / "+pages.length+" · "+names+(hasSelection(p)?" • selected net":""),String(i)));
+  });
+  const legend = document.createElement("small");
+  legend.textContent = "+ other pins";
+  legend.title = "Number of terminals on other pages of the same net";
+  legend.style.alignSelf = "center";
+  for (const button of [previous,next]) button.style.minWidth = "var(--control)";
+  controls.append(previous,picker,next,legend);
+  function show(index:number) {
+    const active = pages[index]!;
+    const drawing = renderPage(active,selected,isolated,totals);
+    drawing.style.transform = viewport.querySelector("svg")?.style.transform ?? "";
+    viewport.replaceChildren(drawing);
+    cursor.anchor = active.parts[0]!.pins[0]!.id;
+    picker.selectedIndex = index;
+    if ((index===0 && document.activeElement===previous) ||
+        (index===pages.length-1 && document.activeElement===next)) picker.focus({preventScroll:true});
+    previous.disabled = index===0;
+    next.disabled = index===pages.length-1;
+  }
+  previous.onclick = () => show(picker.selectedIndex-1);
+  next.onclick = () => show(picker.selectedIndex+1);
+  picker.onchange = () => show(picker.selectedIndex);
+  let index = pages.findIndex(p => p.parts.some(part => part.pins.some(pin => pin.id===cursor.anchor)));
+  if (selected && (index<0 || !hasSelection(pages[index]!)))
+    index = pages.findIndex(hasSelection);
+  show(Math.max(0,index));
+  return frame;
 }

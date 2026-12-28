@@ -59,3 +59,28 @@ export async function compile(name:"divider"|"parallel") {
   const { compilation,board } = result.snapshot.data;
   return { sheet:generated(compilation.circuit), board };
 }
+
+// A synthetic 64-port expander backplane. Every header routes the same
+// eight distinct signals, so isolating a net still requires all 64 symbols.
+export async function backplane() {
+  const ports = Array.from({length:64},(_,i)=>i+1);
+  const lines = Array.from({length:8},(_,i)=>i+1);
+  const sheet = `(kicad_sch (version 20250114) (uuid ${uuid(1)})
+    ${ports.map(n=>`(symbol (uuid ${uuid(10*n)}) (lib_id "Lab:Header") (at ${n*10} 50 0)
+      (property "Reference" "J${n}") (property "Value" "Link")
+      (instances (project "rack" (path "/${uuid(1)}" (reference "J${n}") (unit 1))))
+      ${lines.map(i=>`(pin "${i}" (uuid ${uuid(10*n+i)}))`).join(" ")})`).join(" ")})`;
+  const network = `(export (version E) (components
+    ${ports.map(n=>`(comp (ref J${n}) (value Link) (sheetpath (tstamps "/")))`).join(" ")})
+    (nets ${lines.map(i=>`(net (name "LINK[${i}]")
+      ${ports.map(n=>`(node (ref J${n}) (pin ${i}))`).join(" ")})`).join(" ")}))`;
+  const pcb = `(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+    ${ports.map(n=>`(footprint "Lab:Header" (property "Reference" "J${n}") (layer "F.Cu") (at ${n*4} 0)
+      ${lines.map(i=>`(pad "${i}" smd rect (at 0 ${i*4}) (size 2 2) (layers "F.Cu") (net "LINK[${i}]"))`).join(" ")})`).join(" ")})`;
+  const result = await importProject(request(projectId("rack"),1,1),"rack",new Map([
+    ["rack.kicad_sch",encode(sheet)],["rack.kicad_pcb",encode(pcb)],
+  ]));
+  if (!result.ok) throw Error(result.diagnostics[0].message);
+  const project = result.snapshot.data;
+  return { sheet:imported(project,encode(network)), board:project.board! };
+}

@@ -99,3 +99,31 @@ export function layout(sheet: CircuitSheet, only?: ObjectId) {
   }
   return { width:column(ends.length), height:y, placements, wires, buses };
 }
+
+// Reflow the connected walk into bounded views. Never partition a conductor
+// by display name. Page membership is presentation data keyed by signal ID.
+// Large blocks can span pages; their contacts retain the original identifiers.
+export function circuitPages(sheet:CircuitSheet, only?:ObjectId) {
+  const ordered = layout(sheet,only).placements;
+  const pages: CircuitSheet[] = [];
+  let parts: Part[] = [];
+  let used = 0;
+  const finish = () => {
+    if (!parts.length) return;
+    const ids = new Set(parts.flatMap(p => p.pins.map(pin => pin.net)));
+    pages.push({parts,nets:sheet.nets.filter(n => ids.has(n.id))});
+    parts = [];
+    used = 0;
+  };
+  for (const {part} of ordered) {
+    for (let i=0; i<part.pins.length; i+=8) {
+      const pins = part.pins.slice(i,i+8);
+      if (only && !pins.some(pin => pin.net===only)) continue;
+      if (used+pins.length>8) finish();
+      parts.push({...part,pins});
+      used += pins.length;
+    }
+  }
+  finish();
+  return pages;
+}
