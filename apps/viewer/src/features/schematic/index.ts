@@ -188,9 +188,13 @@ function renderPage(sheet:CircuitSheet,selected:ObjectId|undefined,isolated:bool
 
 // The host owns a cursor per accepted snapshot. Share it across redraws of
 // that snapshot only. All navigation controls stay outside the zoomed SVG.
-export type PageCursor = { anchor?: ObjectId };
+export type PageCursor = { anchor?: ObjectId; revealSelection?: boolean };
 
 export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false,cursor:PageCursor={}) {
+  // A selection can remain in the inspector while browsing a different
+  // page. Only an explicit probe may override a surviving page anchor.
+  const reveal = cursor.revealSelection;
+  delete cursor.revealSelection;
   const pages = circuitPages(sheet,isolated ? selected : undefined);
   const totals = new Map<ObjectId,number>();
   for (const part of sheet.parts) for (const pin of part.pins)
@@ -245,7 +249,7 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   next.onclick = () => show(picker.selectedIndex+1);
   picker.onchange = () => show(picker.selectedIndex);
   let index = pages.findIndex(p => p.parts.some(part => part.pins.some(pin => pin.id===cursor.anchor)));
-  if (selected && (index<0 || !hasSelection(pages[index]!)))
+  if (selected && (index<0 || (reveal && !hasSelection(pages[index]!))))
     index = pages.findIndex(hasSelection);
   show(Math.max(0,index));
   return frame;

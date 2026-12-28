@@ -1,3 +1,4 @@
+import { checkNavigation } from "../schematic-layout/navigation.ts";
 import { backplane } from "../schematic-layout/examples.ts";
 import { checkScene } from "../scene/viewer.ts";
 import { verifyViewerAssets } from "./assets.ts";
@@ -368,4 +369,5 @@ async function checkRefreshPage(page:Page) {
   assert.equal(await picker.inputValue(),"0");
   assert.equal(await page.locator("#details h3").count(),0);
   assert.equal(await page.getByRole("button",{name:"Fit drawing"}).innerText(),"100%");
+  await checkNavigation(page);
 }

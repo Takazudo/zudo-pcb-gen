@@ -60,7 +60,10 @@ The schematic shows symbols, contacts and separate lanes for connected
 signals. Use the page selector or focus Next schematic page and press Enter.
 The + count gives the number of contacts for that signal on other pages.
 Refresh rereads the chosen files and retains page, camera and surviving
-selection for unchanged inputs. Opening a new group resets those choices.
+selection for unchanged inputs, even when the selected net is on another
+page. Select the net again to reveal it. Use Show on schematic on a board
+pad or search for a unique full terminal label such as J64.4 to navigate
+to its page. Opening a new group resets the page, camera and selection.
 
 The Board tab displays normalized pad locations with logical guide lines.
 One pin may map to several lands. Select either land to inspect the same

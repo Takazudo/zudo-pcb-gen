@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
 import { sequencer, compile, backplane, exported } from "./examples.ts";
+import { checkNavigation } from "./navigation.ts";
 import { verifyViewerAssets } from "../ui/assets.ts";
 
 const engine = process.env.VIEWER_WEBKIT ? webkit : chromium;
@@ -308,6 +309,7 @@ async function verify(width,offline) {
     await btn("Isolate").click();
     assert.equal(await loc("#stage g[data-net]").count(),1);
   }
+  await checkNavigation(page,shot);
   await page.close();
   assert.deepEqual(errors,[]);
   console.log("PASS",width,route);

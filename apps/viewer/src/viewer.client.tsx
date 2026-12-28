@@ -86,7 +86,13 @@ function node(tag: string, text: string) {
 function netButton(net: Net) {
   const button = node("button", net.name);
   button.dataset.net = net.id;
-  if (!binding()) button.dataset.layer = net.layer;
+  const lands = binding()?.lands.get(net.id);
+  if (!lands) button.dataset.layer = net.layer;
+  else {
+    const query = search.value.trim().toLowerCase();
+    const matches = new Set(lands.filter(p=>p.label.toLowerCase()===query).map(p=>p.terminal));
+    if (matches.size===1) button.dataset.terminal = [...matches][0]!;
+  }
   button.title = net.name;
   button.setAttribute("aria-pressed", String(net.id === session.selected));
   return button;
@@ -146,7 +152,8 @@ function draw() {
     const selected = session.selected === net.id;
     if ((isolated && !selected) || (!circuit && hidden.has(net.layer))) return;
     count++;
-    const pins = circuit?.lands.get(net.id) ?? net.pins;
+    const lands = circuit?.lands.get(net.id);
+    const pins = lands ?? net.pins;
     const group = svg("g", { "data-net":net.id,
       "aria-label":net.name, "aria-pressed":String(selected), role:"button", tabindex:0 });
     if (circuit) group.style.setProperty("--layer","var(--accent)");
@@ -154,12 +161,18 @@ function draw() {
     group.append(svg("title",{},net.name));
     group.append(svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
       fill:"none",stroke:"currentColor","stroke-width":dense?2:10,"stroke-linejoin":"round" }));
-    for (const pin of pins) {
+    for (const [index,pin] of pins.entries()) {
       const pad = svg("circle", { cx:pin.x, cy:pin.y, r:dense?3:16, fill:"#142330",
         stroke:"#edc383","stroke-width":dense?1:9 });
+      const terminal = lands?.[index]?.terminal;
+      if (terminal) pad.dataset.terminal = terminal;
       pad.append(svg("title",{},pin.label));
       group.append(pad);
-      if (!dense) group.append(svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12)));
+      if (!dense) {
+        const label = svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12));
+        if (terminal) label.dataset.terminal = terminal;
+        group.append(label);
+      }
     }
     frame.append(group);
   });
@@ -237,13 +250,15 @@ search.oninput = list;
 
 let opener: HTMLElement | SVGElement = stage;
 let target: ObjectId | undefined;
+let targetTerminal: ObjectId | undefined;
 let nested = false;
 function dismiss(restore = true) {
   if (popup.hidden) return;
   popup.hidden = true;
   if (restore) (opener.isConnected ? opener : stage).focus();
 }
-function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false) {
+function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false, terminal?:ObjectId) {
+  targetTerminal = terminal ?? anchor.dataset.terminal as ObjectId | undefined;
   nested = sub;
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
@@ -261,13 +276,17 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   popup.style.top = Math.max(4,Math.min(y,innerHeight-popup.offsetHeight-4))+"px";
   popup.querySelector("button")!.focus();
 }
-function run(action: string, id?: ObjectId) {
+function run(action: string, id?: ObjectId, terminal?: ObjectId) {
   if (action === "Switch view ›") return menu(opener,popup.offsetLeft,popup.offsetTop,true);
   dismiss();
   if (id) {
     const net = nets().find(candidate => candidate.id === id);
     if (!net) return;
     session.selected = net.id;
+    if (binding()) {
+      if (terminal) cursor.anchor = terminal;
+      cursor.revealSelection = true;
+    }
     // Explicit navigation reveals only the target layer. A view switch or
     // refresh alone must never override the user's layer choices.
     if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
@@ -313,6 +332,8 @@ function run(action: string, id?: ObjectId) {
   if (leavingScene) command(view).focus();
 }
 
+const terminalOf = (event:Event) =>
+  (event.target as Element).closest<HTMLElement|SVGElement>("[data-terminal]")?.dataset.terminal as ObjectId | undefined;
 const item = (event: Event) => (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
 document.addEventListener("pointerdown", event => {
   if (!popup.contains(event.target as Node)) dismiss(false);
@@ -321,14 +342,17 @@ document.addEventListener("click", event => {
   const button = (event.target as Element).closest("button");
   const net = item(event);
   if (button?.dataset.command === "Copper inspector" && !popup.contains(button)) button.focus();
-  if (net) run("Inspect net", net.dataset.net as ObjectId);
-  else if (button?.dataset.command) run(button.dataset.command, popup.contains(button) ? target : undefined);
+  if (net) run("Inspect net", net.dataset.net as ObjectId, terminalOf(event));
+  else if (button?.dataset.command) {
+    if (popup.contains(button)) run(button.dataset.command,target,targetTerminal);
+    else run(button.dataset.command);
+  }
 });
 document.addEventListener("contextmenu", event => {
   const net = item(event);
   if (!net) return;
   event.preventDefault();
-  menu(net,event.clientX,event.clientY);
+  menu(net,event.clientX,event.clientY,false,terminalOf(event));
 });
 window.addEventListener("resize", () => dismiss());
 document.addEventListener("keydown", e => {

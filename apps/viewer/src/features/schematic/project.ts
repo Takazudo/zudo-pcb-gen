@@ -7,7 +7,8 @@ import type { Drawing, Net, Pin, Project } from "../../../../../packages/ui/proj
 
 // Only the accepted drawing can provide its own pin/land mapping. Never bind
 // by project title or net ID, both of which may recur on replacement.
-type Binding = { sheet:CircuitSheet; lands:Map<ObjectId,Pin[]> };
+type Land = Pin & { terminal:ObjectId };
+type Binding = { sheet:CircuitSheet; lands:Map<ObjectId,Land[]> };
 const bindings = new WeakMap<Drawing,Binding>();
 export const bindingFor = (data?:Drawing) => data && bindings.get(data);
 
@@ -15,7 +16,7 @@ function projectDrawing(title:string,sheet:CircuitSheet,board:Board,local:boolea
   // Reject invalid symbol and terminal identities before Session accepts the read.
   layout(sheet);
   const pair = pairBoard(sheet,board,local?"local":"exact");
-  const lands = new Map<ObjectId,Pin[]>();
+  const lands = new Map<ObjectId,Land[]>();
   const pads = board.footprints.flatMap(fp=>fp.pads).filter(pad=>pair.onSheet(pad));
   if (!pads.length || pads.length>8192) throw Error("Expected 1–8192 mapped board pads");
   const axis = (key:"x"|"y",span:number) => {
@@ -33,7 +34,7 @@ function projectDrawing(title:string,sheet:CircuitSheet,board:Board,local:boolea
   }
   for (const part of sheet.parts) for (const pin of part.pins) {
     const points = pair.onBoard(pin).map(pad=>({
-      label:part.ref+"."+pin.number, x:x(pad.centre.x), y:y(pad.centre.y),
+      terminal:pin.id, label:part.ref+"."+pin.number, x:x(pad.centre.x), y:y(pad.centre.y),
     }));
     if (!points[0]) throw Error("Missing electrical pad");
     nets.get(pin.net)!.pins.push(points[0]);
