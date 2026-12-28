@@ -44,11 +44,11 @@ VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node packages/schematic-layout/verify-viewer.mjs
 ```
 
 The last command requires Playwright WebKit and its system libraries.
-WEBKIT_BIN optionally provides its launcher. The opt-in check copies the
-viewer into an ignored, unique test-results directory and builds before and
-after with ZFB. No change to the real entry, shared CSS, command table,
-deployment or approved hashes. The demo board in this test uses normalized
-pad centres on a single illustration layer. Its lines are logical guides.
+WEBKIT_BIN optionally provides its launcher. The opt-in check builds
+the production viewer and verifies the asset inventory before exercising
+the application menu and file pickers. Run the browser commands sequentially
+in a checkout because they share an output directory. The pad projection
+uses normalized positions and logical guides, without layer or copper claims.
 The sequencer is an original synthetic parser example with an independently
 authored netlist, without a native CLI result. Divider and parallel RC use
 the existing synthetic compiler and generator examples.
@@ -60,16 +60,21 @@ the step bus for independent nets, the divider tap for its junction dot and
 the parallel circuit for separate crossing and connection marks. Inspect
 the captured keyboard target and the inspector together.
 
-## Integration proposal for the viewer owner
+## Production integration
 
-In apps/viewer/src/viewer.client.tsx import `renderDrawing` from
-`./features/schematic/index.ts`. After the empty check in draw(), return
-`stage.append(renderDrawing(nets(),session.selected,isolated))` when
-`!board`. Remove the old schematic branches from the remaining board
-drawing. Review and refresh the production asset hashes, rerun the viewer
-tests and update its README. Integrate `renderCircuit` only when a host
-provides the matching structured snapshot and board. Keep the unrelated
-Copper dialog independent. No test query parameter belongs in production.
+Use Open JSON for drawing v1. For structured designs, choose **Open circuit
+files…** in the application menu and select the matching files together.
+See [the viewer guide](../../apps/viewer/README.md) for names and limits.
+The production shell maps each accepted drawing to its own structured sheet
+and lands. A changed manifest discards the page cursor. An equivalent read
+keeps the page anchor and selection. Reopening files always starts a fresh
+session, even if the bytes match. No fixture query parameters or embedded
+project data are needed to open a group.
+
+The browser check traverses all 64 backplane pages using Enter and checks
+512 distinct terminals. At J64 it selects LINK[4], zooms and pans, refreshes
+and verifies the page, camera and inspector. Reopening returns to J1. The
+ordinary viewer test includes a focused regression for this at 821px.
 
 Reference choices follow the compact controls of zudo-pattern-gen 565d764,
 the keyboard target and focus behavior of zudo-text 9e41823 and the overlay

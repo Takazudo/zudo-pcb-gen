@@ -36,24 +36,46 @@ independently authored drawing as signal.json.
 Each unique opaque ID represents one net with an ordered list of 2–64 pins
 on F.Cu or B.Cu. Up to 128 nets, including zero. Labels are 1–160 characters.
 See [parseDrawing and Project](../../packages/ui/project.ts). Coordinates
-are display units within 640 × 400. Lines join authored points. The schematic
-is a logical pin strip. Neither view establishes electrical connectivity.
-The schematic uses a fixed 400-unit height. At 12 rows, the 33⅓-unit pitch
-puts pin labels 28 units above the line, on top of the preceding row. In a
-1440 × 900 test with CONTROL_CHANNEL_0 through CONTROL_CHANNEL_11, three
-pins per net (PORT_A_PIN0, MIDPOINT_0, PORT_B_PIN0 and so on), Chromium
-and WebKit both measured 21 overlapping text-box pairs and 33 labels
-crossed by a line at fit zoom. The layout work remains with H. For now,
-use search and Isolate, then read the full pin names in the inspector.
+are display units within 640 × 400. Lines join authored points. Schematic wraps
+four ports per row and starts another page before the next net would exceed
+16 rows. Indexed labels group visually, without merging distinct signals.
+Select a net in search to reach its page. The inspector shows full labels.
 The demo is an original illustrative breakout drawn in src/demo.ts.
+
+## Structured inspection
+
+From Board or Schematic, use **Application menu → Open circuit files…**.
+Select one matching group together, up to 16 MiB per file.
+
+- For a validated circuit, select `divider.json` and `divider.kicad_pcb`
+  together. Substitute the actual project ID for divider. Use circuit v1
+  (256 KiB limit) and its generated board with slash-prefixed local labels.
+- For KiCad, select `rack.kicad_sch`, `rack.kicad_pcb` and `rack.net`
+  together, substituting the project name. Use a single sheet and a resolved
+  KiCad vE S-expression netlist exported from that same revision. Up to 256
+  symbols and 2048 pins. A stale export with matching inventory and board
+  assignments cannot be detected by these checks alone.
+
+The schematic shows symbols, contacts and separate lanes for connected
+signals. Use the page selector or focus Next schematic page and press Enter.
+The + count gives the number of contacts for that signal on other pages.
+Refresh rereads the chosen files and retains page, camera and surviving
+selection for unchanged inputs. Opening a new group resets those choices.
+
+The Board tab displays normalized pad locations with logical guide lines.
+One pin may map to several lands. Select either land to inspect the same
+logical terminal. Use Shift+F10 on a signal to switch between its board
+and schematic views. These guides do not establish copper connectivity,
+layer membership, board dimensions or manufacturing readiness. The Copper
+inspector and 3D preview still open independent board files.
 
 ## Extending the application
 
 - Project implements the shared SnapshotReader over Drawing. An adapter maps
   validated domain objects to this projection, retaining stable net IDs. Keep
   physical geometry and sheet transforms in domain adapters. Extend the
-  projection explicitly for new features. Checks and 3D indicate missing
-  results until real providers exist.
+  projection explicitly for new features. Checks reports importer diagnostics.
+  The 3D preview uses its own file picker.
 - Pass the chosen Project to open in src/viewer.client.tsx. Session.open
   starts a fresh epoch and releases the previous subscription. A watcher
   returns an unsubscribe function and invalidates before asynchronous work.
@@ -62,7 +84,7 @@ The demo is an original illustrative breakout drawn in src/demo.ts.
   diagnostics. A failed refresh keeps the old drawing marked stale. A
   disappeared net clears isolation and selection. Browser Refresh rereads the
   selected File snapshot. Reopen to choose new bytes. No filesystem watch,
-  editing, arbitrary path bridge, Tauri runtime or KiCad processing here.
+  editing, arbitrary path bridge, or Tauri runtime here.
 - Shell mounts once with zudo-react. A status signal and imperative SVG layer
   share the same session. Commands in run take a captured net ID across the
   toolbar, menu and keyboard. The popup and native dialog live outside the
@@ -74,6 +96,9 @@ The demo is an original illustrative breakout drawn in src/demo.ts.
 CHROME_BIN="$(command -v chromium)" VIEWER_SHOTS=1 npm run verify
 # With Playwright WebKit and its runtime dependencies installed
 VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node --test packages/ui/viewer.test.ts
+# Extended schematic scenarios on both production routes
+CHROME_BIN="$(command -v chromium)" VIEWER_SHOTS=1 node packages/schematic-layout/verify-viewer.mjs
+VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node packages/schematic-layout/verify-viewer.mjs
 ```
 
 WEBKIT_BIN optionally specifies the Playwright WebKit executable. Captures

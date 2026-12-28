@@ -4,6 +4,8 @@ import { projectId, type ObjectId } from "../../../packages/contracts/index.ts";
 import { browserProject, Session, type Net, type Project } from "../../../packages/ui/project.ts";
 import { openCopper } from "./features/copper/index.ts";
 import { sceneView } from "./features/scene/index.ts";
+import { renderCircuit, renderDrawing, type PageCursor } from "./features/schematic/index.ts";
+import { bindingFor, circuitProject } from "./features/schematic/project.ts";
 import { example } from "./demo.ts";
 
 const views = ["Board", "Schematic", "3D", "Checks"];
@@ -15,6 +17,7 @@ function Shell() {
       <strong>Zudo PCB</strong><span id="title" />
       <button data-command="open">Open JSON</button>
       <input type="file" accept=".json" hidden id="file" />
+      <input type="file" accept=".json,.kicad_pcb,.kicad_sch,.net" multiple hidden id="circuit-files" />
     </header>
     <nav aria-label="Views" class="flex gap-control-gap">
       {views.map(name => <button data-command={name}>{name}</button>)}
@@ -50,6 +53,7 @@ function Shell() {
       <p>1–4　Switch views</p><p>C　Copper inspector</p><p>/　Find a net or pin</p>
       <p>+ / −　Zoom　 ·　0　Fit</p><p>Drag or arrow keys　Pan drawing</p>
       <p>3D　Drag or arrows to orbit · Shift to pan · / to find PCB nets</p>
+      <p>Open circuit files…　Choose a board with matching circuit JSON or schematic and .net export.</p>
       <p>Shift + F10　Net actions</p><p>Esc　Dismiss or clear selection</p>
       <button data-command="close">Close</button>
     </dialog>
@@ -62,6 +66,9 @@ const stage = el("stage"), popup = el("popup"), search = el("search") as HTMLInp
 const file = el("file") as HTMLInputElement;
 const help = document.querySelector("dialog")!;
 const session = new Session();
+const binding = () => bindingFor(session.snapshot?.data);
+let cursor: PageCursor = {};
+let manifest: string | undefined;
 const preview = sceneView();
 let view = views[0]!, isolated = false;
 const hidden = new Set<string>();
@@ -79,7 +86,7 @@ function node(tag: string, text: string) {
 function netButton(net: Net) {
   const button = node("button", net.name);
   button.dataset.net = net.id;
-  button.dataset.layer = net.layer;
+  if (!binding()) button.dataset.layer = net.layer;
   button.title = net.name;
   button.setAttribute("aria-pressed", String(net.id === session.selected));
   return button;
@@ -108,9 +115,10 @@ function draw() {
   preview.detach();
   stage.replaceChildren();
   const board = view === "Board";
+  const circuit = binding();
   el("tools").hidden = !board && view !== "Schematic";
   for (const layer of ["F.Cu","B.Cu"]) {
-    command(layer).hidden = !board;
+    command(layer).hidden = !board || !!circuit;
     command(layer).setAttribute("aria-pressed", String(!hidden.has(layer)));
   }
   command("isolate").disabled = !current();
@@ -123,34 +131,36 @@ function draw() {
     return stage.append(report);
   }
   if (!nets().length) return stage.append(node("p","Empty project · No nets to display"));
+  if (!board) return stage.append(circuit
+    ? renderCircuit(circuit.sheet,session.selected,isolated,cursor)
+    : renderDrawing(nets(),session.selected,isolated));
   const sheet = svg("svg", { viewBox: "0 0 720 480", "aria-label": view });
   const frame = svg("g", { transform: "translate(40 40)" });
   sheet.append(frame);
-  if (board) {
-    frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
-    for (const x of [30,610]) for (const y of [30,370])
-      frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
-  }
+  frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
+  if (!circuit) for (const x of [30,610]) for (const y of [30,370])
+    frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
+  const dense = circuit && circuit.sheet.parts.length>12;
   let count = 0;
-  nets().forEach((net, i) => {
+  nets().forEach(net => {
     const selected = session.selected === net.id;
-    if ((isolated && !selected) || (board && hidden.has(net.layer))) return;
+    if ((isolated && !selected) || (!circuit && hidden.has(net.layer))) return;
     count++;
-    const row = 400*(i+.5)/nets().length;
-    const pins = net.pins.map((pin,index) => board ? pin : {
-      ...pin, x: 64 + 512*index/(net.pins.length-1), y: row,
-    });
-    const group = svg("g", { "data-net":net.id, "data-layer":net.layer,
+    const pins = circuit?.lands.get(net.id) ?? net.pins;
+    const group = svg("g", { "data-net":net.id,
       "aria-label":net.name, "aria-pressed":String(selected), role:"button", tabindex:0 });
-    group.append(svg("title",{},net.name.slice(0,20)));
+    if (circuit) group.style.setProperty("--layer","var(--accent)");
+    else group.setAttribute("data-layer",net.layer);
+    group.append(svg("title",{},net.name));
     group.append(svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
-      fill:"none",stroke:"currentColor","stroke-width":board?10:4,"stroke-linejoin":"round" }));
+      fill:"none",stroke:"currentColor","stroke-width":dense?2:10,"stroke-linejoin":"round" }));
     for (const pin of pins) {
-      group.append(svg("circle", { cx:pin.x, cy:pin.y, r:board?16:8, fill:"#142330",
-        stroke:board?"#edc383":"currentColor","stroke-width":board?9:3 }));
-      group.append(svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12)));
+      const pad = svg("circle", { cx:pin.x, cy:pin.y, r:dense?3:16, fill:"#142330",
+        stroke:"#edc383","stroke-width":dense?1:9 });
+      pad.append(svg("title",{},pin.label));
+      group.append(pad);
+      if (!dense) group.append(svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12)));
     }
-    if (!board) group.append(svg("text",{x:135,y:row+22},net.name.slice(0,20)));
     frame.append(group);
   });
   stage.append(count ? sheet : node("p","No visible nets · Check layers or isolation"));
@@ -159,7 +169,18 @@ function draw() {
 function render() {
   const focus = document.activeElement;
   const id = focus?.getAttribute("data-net");
+  const pageControl = focus && stage.contains(focus) && focus.matches("select,button")
+    ? focus.getAttribute("aria-label") : null;
   const parent = focus && stage.contains(focus) ? stage : el("nets");
+  const circuit = binding();
+  // Only Session accepts a read. An equivalent refresh can reuse a page
+  // anchor, but a new resource set must not inherit snapshot-local IDs.
+  const next = session.snapshot?.revision.manifest;
+  if (manifest !== next) {
+    cursor = {};
+    if (manifest && circuit) session.selected = undefined;
+    manifest = next;
+  }
   const net = current();
   if (!net) isolated = false;
   const scene = view === "3D";
@@ -168,7 +189,8 @@ function render() {
   command("refresh").hidden = scene;
   status.value = scene ? "Separate from JSON and Copper" : session.status;
   document.querySelector("output")!.title = status.value;
-  el("title").textContent = scene ? "Independent PCB" : session.snapshot?.data.title ?? "Snapshot";
+  el("title").textContent = scene ? "Independent PCB" :
+    (circuit && view==="Board" ? "Pad projection · " : "")+(session.snapshot?.data.title ?? "Snapshot");
   el("title").title = el("title").textContent!;
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
@@ -178,13 +200,19 @@ function render() {
   const details = el("details");
   details.replaceChildren();
   if (net) {
-    details.append(node("h3", net.name),node("p",net.layer+" · "+net.pins.length+" pins"),
+    details.append(node("h3", net.name),node("p",(circuit ? "Logical" : net.layer)+" · "+net.pins.length+" pins"),
       node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
   } else details.append(node("p","Select a net to inspect its pins."));
   if (scene) preview.focus();
+  else if (pageControl) {
+    const control = stage.querySelector<HTMLElement>('[aria-label="'+pageControl+'"]:enabled');
+    (control ?? stage).focus({preventScroll:true});
+  }
   else if (id) (parent.querySelector<HTMLElement>('[data-net="'+id+'"]') ?? stage).focus({preventScroll:true});
 }
 function open(project: Project) {
+  cursor = {};
+  manifest = undefined;
   search.value = "";
   hidden.clear();
   for (const name of views) cameras.set(name, home());
@@ -198,6 +226,12 @@ file.onchange = () => {
     if (source.size > 1024*1024) throw Error("Snapshot exceeds 1 MiB");
     return source.arrayBuffer();
   }));
+};
+const groupFiles = el("circuit-files") as HTMLInputElement;
+groupFiles.onchange = () => {
+  const files = Array.from(groupFiles.files ?? []);
+  groupFiles.value = "";
+  if (files.length) open(circuitProject(files));
 };
 search.oninput = list;
 
@@ -215,7 +249,7 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   target = anchor.dataset.net as ObjectId | undefined;
   const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
     view === "3D" ? ["Switch view ›","Copper inspector",...(preview.available ? ["Open PCB"] : []),"Shortcuts"] :
-    ["Switch view ›","Copper inspector","Open JSON","Load example","Refresh","Shortcuts"];
+    ["Switch view ›","Copper inspector","Open JSON","Open circuit files…","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
     const button = node("button",action);
     button.dataset.command = action;
@@ -262,6 +296,7 @@ function run(action: string, id?: ObjectId) {
     case "Shortcuts": return help.showModal();
     case "close": return help.close();
     case "open": case "Open JSON": return file.click();
+    case "Open circuit files…": return groupFiles.click();
     case "Load example": return open(demo);
     case "refresh": case "Refresh": return void session.refresh();
     case "Show on board": view = "Board"; break;

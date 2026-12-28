@@ -1,3 +1,4 @@
+import { backplane } from "../schematic-layout/examples.ts";
 import { checkScene } from "../scene/viewer.ts";
 import { verifyViewerAssets } from "./assets.ts";
 import { execFileSync } from "node:child_process";
@@ -166,6 +167,7 @@ async function verifyRoute(surface:string, offline:boolean) {
       await page.getByText("Current",{exact:true}).waitFor();
       assert.equal(await loc("#details h3").textContent(),"Q".repeat(150));
       assert.match(await transform(),/1.25/);
+      if (width===821) await checkRefreshPage(page);
       await page.close();
       assert.deepEqual(errors,[]);
     }
@@ -337,4 +339,33 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   await connected();
   await press("Escape");
   await closed(page.locator("#stage"));
+}
+
+// Keep the page-continuity regression in ordinary CI. The expanded viewer
+// verification walks all 512 contacts by keyboard at every tested width.
+async function checkRefreshPage(page:Page) {
+  const {project,network}=await backplane();
+  const files = [".kicad_sch",".kicad_pcb",".net"].map(ext=>({
+    name:"rack"+ext,mimeType:"application/octet-stream",
+    buffer:ext===".net"?Buffer.from(network):Buffer.from(project.original("rack"+ext)),
+  }));
+  const open = async () => {
+    await page.locator("#circuit-files").setInputFiles(files);
+    await page.getByText("Current",{exact:true}).waitFor();
+  };
+  await open();
+  await page.keyboard.press("2");
+  const picker=page.getByRole("combobox",{name:"Schematic page"});
+  await picker.selectOption("63");
+  await page.locator('#stage [aria-label="LINK[4]"] circle').first().click();
+  await page.getByRole("button",{name:"Zoom in",exact:true}).click();
+  await page.getByRole("button",{name:"Refresh"}).click();
+  await page.getByText("Current",{exact:true}).waitFor();
+  assert.equal(await picker.inputValue(),"63");
+  assert.equal(await page.locator("#details h3").textContent(),"LINK[4]");
+  assert.equal(await page.getByRole("button",{name:"Fit drawing"}).innerText(),"125%");
+  await open();
+  assert.equal(await picker.inputValue(),"0");
+  assert.equal(await page.locator("#details h3").count(),0);
+  assert.equal(await page.getByRole("button",{name:"Fit drawing"}).innerText(),"100%");
 }

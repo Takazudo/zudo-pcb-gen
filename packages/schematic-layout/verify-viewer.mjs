@@ -1,87 +1,26 @@
-// Separate opt-in integration check until the viewer owner enables this renderer.
-// Build two copies in a disposable directory. No shared source or asset approval changes.
+// Test the actual ZFB output through the same file pickers as the user.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
-import { sequencer, compile, backplane } from "./examples.ts";
-import { pairBoard } from "./source.ts";
+import { sequencer, compile, backplane, exported } from "./examples.ts";
+import { verifyViewerAssets } from "../ui/assets.ts";
 
 const engine = process.env.VIEWER_WEBKIT ? webkit : chromium;
 const executablePath = engine === chromium ? process.env.CHROME_BIN : process.env.WEBKIT_BIN;
 mkdirSync("test-results",{recursive:true});
 const root = mkdtempSync(resolve("test-results/schematic-"));
 console.log(root);
-symlinkSync(resolve("node_modules"),root+"/node_modules","dir");
-cpSync("packages",root+"/packages",{recursive:true});
-cpSync("apps/viewer",root+"/apps/viewer",{recursive:true,filter:path => !/\/(dist|\.zfb.*)$/.test(path)});
-const client = root+"/apps/viewer/src/viewer.client.tsx";
-const build = () => execFileSync(process.execPath,["apps/viewer/build.mjs"],{cwd:root,stdio:"inherit"});
-build();
-cpSync(root+"/apps/viewer/dist",root+"/before",{recursive:true});
-
-// Create same-snapshot board projections for these examples only. Lines in
-// the existing board illustration indicate logical membership, never copper.
-const samples = {};
-for (const key of ["divider","parallel","sequencer","backplane"]) {
-  const {sheet, board} = key==="sequencer" ? await sequencer() : key==="backplane" ? await backplane() : await compile(key);
-  const pair = pairBoard(sheet,board,["sequencer","backplane"].includes(key)?"exact":"local");
-  const pads = board.footprints.flatMap(fp => fp.pads);
-  const project = axis => {
-    const coords = pads.map(p => p.centre[axis]);
-    const min = Math.min(...coords), span = Math.max(...coords)-min;
-    return point => 60+(point-min)/Math.max(span,1)*(axis==="x"?520:280);
-  };
-  const x = project("x"), y = project("y");
-  // The inspector and search use exactly one entry per logical terminal.
-  // Only the board paint pass expands a contact into its physical lands.
-  const lands = Object.create(null);
-  const nets = sheet.nets.map(net => {
-    const physical = lands[net.id] = [];
-    const pins = sheet.parts.flatMap(part => part.pins.filter(p => p.net===net.id).map(pin => {
-      const matches = pair.onBoard(pin);
-      assert.ok(matches.length);
-      const centres = matches.map(pad => {
-        assert.equal(pair.onSheet(pad),pin);
-        return {label:part.ref+"."+pin.number,x:x(pad.centre.x),y:y(pad.centre.y)};
-      });
-      physical.push(...centres);
-      return centres[0];
-    }));
-    return {...net,layer:"F.Cu",pins};
-  });
-  samples[key] = {sheet,lands,json:JSON.stringify({version:1,title:key,nets})};
+execFileSync(process.execPath,["apps/viewer/build.mjs"],{stdio:"inherit"});
+verifyViewerAssets();
+const samples = {divider:await compile("divider"),parallel:await compile("parallel")};
+for (const [key,name,sample] of [["sequencer","sequencer",await sequencer()],["backplane","rack",await backplane()]]) {
+  samples[key] = {...sample,files:[
+    ...[".kicad_sch",".kicad_pcb"].map(ext=>({name:name+ext,buffer:sample.project.original(name+ext)})),
+    {name:name+".net",buffer:Buffer.from(sample.network ?? exported)},
+  ]};
 }
-const original = readFileSync(client,"utf8");
-const marker = '  const sheet = svg("svg",';
-const boardPins = "const pins = net.pins.map(";
-const start = "\nopen(demo);";
-for (const token of [marker,boardPins,start]) assert.equal(original.split(token).length,2);
-// A result owns its own binding. Session alone decides which result wins.
-// Never infer a structured sheet from the query, filename or net IDs after open.
-writeFileSync(client,`import { renderDrawing, renderCircuit } from "./features/schematic/index.ts";
-const bindings = new WeakMap();
-` + original.replace(marker,`  const binding = bindings.get(session.snapshot);
-  if (!board) return stage.append(binding
-    ? renderCircuit(binding.sheet,session.selected,isolated,binding.cursor)
-    : renderDrawing(nets(),session.selected,isolated));
-${marker}`).replace(boardPins,"const pins = (binding?.lands[net.id] ?? net.pins).map(")
-  .replace(start,`
-const samples = ${JSON.stringify(samples)};
-const key = location.search.slice(1);
-if (Object.hasOwn(samples,key)) {
-  const sample = samples[key];
-  const source = browserProject(projectId("fixture"),async () => new TextEncoder().encode(sample.json).buffer);
-  open({id:source.id,async read(ticket,signal) {
-    const result = await source.read(ticket,signal);
-    // Test-only barrier to release an old, successful read after replacement.
-    if (window.fixtureRead) await window.fixtureRead();
-    if (result.ok) bindings.set(result.snapshot,{sheet:sample.sheet,lands:sample.lands,cursor:{}});
-    return result;
-  }});
-} else open(demo);`));
-build();
 const browser = await engine.launch(executablePath ? {executablePath} : {});
 console.log(engine.name(), browser.version());
 const errors = [];
@@ -96,7 +35,6 @@ async function verify(width,offline) {
   page.setDefaultTimeout(5000);
   const route = offline?"/offline.html":"/";
   const url = "http://localhost"+route;
-  let baseline = true;
   await page.route("**/*",r => {
     const u = new URL(r.request().url());
     if (u.origin!=="http://localhost" || (u.pathname!==route &&
@@ -105,7 +43,7 @@ async function verify(width,offline) {
       return r.abort();
     }
     const path = u.pathname==="/"?"/index.html":u.pathname;
-    return r.fulfill({body:readFileSync(root+(baseline?"/before":"/apps/viewer/dist")+path),
+    return r.fulfill({body:readFileSync("apps/viewer/dist"+path),
       contentType:path.endsWith("js")?"text/javascript":path.endsWith("css")?"text/css":"text/html"});
   });
   const loc = s => page.locator(s);
@@ -131,30 +69,30 @@ async function verify(width,offline) {
       a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top));
     return hits.length;
   });
-  for (const before of [true,false]) {
-    baseline = before;
-    await page.goto(url);
-    await loc("#stage svg").waitFor();
-    await btn("Schematic").click();
-    await upload(dense);
-    await loc("#stage [data-net=s11]").waitFor();
-    const count = await overlaps();
-    const crossed = await crossedLabels();
-    console.log(width,route,before?"before":"after",count,crossed);
-    if (before) assert.ok(crossed>0);
-    else assert.equal(crossed,0);
-    if (before) assert.ok(count>0);
-    else {
-      assert.equal(count,0);
-      assert.equal(await loc("#stage [data-port]").count(),36);
-      assert.equal(await loc("#stage text").count(),48);
-      assert.equal(await loc("nav").evaluate(el=>getComputedStyle(el).gap),"6px");
-      assert.equal(await loc("#stage").evaluate(el=>el.getBoundingClientRect().left===0),width<=820);
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    }
-    await shot(before?"before":"after");
-  }
-  await page.goto(url+"?sequencer");
+  const openFiles = async key => {
+    await btn("Application menu").click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem",{name:"Open circuit files…"}).click();
+    await (await chooser).setFiles(samples[key].files.map(({name,buffer})=>({
+      name,buffer:Buffer.from(buffer),mimeType:"application/octet-stream",
+    })));
+    await page.getByText("Current",{exact:true}).waitFor();
+  };
+  await page.goto(url);
+  await loc("#stage svg").waitFor();
+  await btn("Schematic").click();
+  await upload(dense);
+  await loc("#stage [data-net=s11]").waitFor();
+  assert.equal(await crossedLabels(),0);
+  assert.equal(await overlaps(),0);
+  assert.equal(await loc("#stage [data-port]").count(),36);
+  assert.equal(await loc("#stage text").count(),48);
+  assert.equal(await loc("nav").evaluate(el=>getComputedStyle(el).gap),"6px");
+  assert.equal(await loc("#stage").evaluate(el=>el.getBoundingClientRect().left===0),width<=820);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await shot("dense");
+  await btn("Board").click();
+  await openFiles("sequencer");
   const ground = loc('#stage g[aria-label="GND"]');
   await ground.waitFor();
   assert.equal(await ground.locator("circle").count(),3);
@@ -170,7 +108,11 @@ async function verify(width,offline) {
   // Hold the old structured refresh across an open. The release is an
   // actual successful read that finishes after the replacement is accepted.
   await page.evaluate(() => {
-    window.fixtureRead = () => new Promise(resolve => { window.releaseOld = resolve; });
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = read;
+      return new Promise(resolve => { window.releaseOld = () => resolve(read.call(this)); });
+    };
   });
   await btn("Refresh").click();
   await page.waitForFunction(()=>!!window.releaseOld);
@@ -206,7 +148,8 @@ async function verify(width,offline) {
   await loc("#stage [data-net=pulse]").waitFor();
   assert.equal(await loc("#stage [data-symbol]").count(),0);
 
-  await page.goto(url+"?backplane");
+  await btn("Board").click();
+  await openFiles("backplane");
   await loc("#stage svg").waitFor();
   await btn("Schematic").click();
   const picker = page.getByRole("combobox",{name:"Schematic page"});
@@ -217,7 +160,19 @@ async function verify(width,offline) {
   await press("Enter");
   assert.equal(await picker.inputValue(),"0");
   assert.ok(await picker.evaluate(el=>el===document.activeElement));
-  await picker.selectOption("63");
+  const forward = btn("Next schematic page");
+  await forward.focus();
+  const terminals = new Set();
+  for (let i=0;i<64;i++) {
+    assert.equal(await picker.inputValue(),String(i));
+    assert.equal(await loc("#stage [data-symbol] text").first().getAttribute("aria-label"),"J"+(i+1));
+    const ids = await loc("#stage [data-contact]").evaluateAll(nodes=>nodes.map(n=>n.dataset.contact));
+    assert.equal(ids.length,8);
+    for (const id of ids) terminals.add(id);
+    if (i!==63) await press("Enter");
+  }
+  assert.equal(terminals.size,512);
+  assert.ok(await picker.evaluate(el=>el===document.activeElement));
   await loc('#stage text[aria-label="J64"]').waitFor();
   assert.equal(await loc("#stage [data-contact]").count(),8);
   assert.equal(await loc('#stage [aria-label="63 terminals on other pages"]').count(),8);
@@ -237,7 +192,17 @@ async function verify(width,offline) {
   assert.ok(size>=14,"Signal text at 195% was "+size+" CSS px");
   console.log("Label",width,route,size);
   await shot("large-zoom");
+  await loc("#stage").focus();
+  await press("ArrowRight");
   const zoom = await transform();
+  assert.match(zoom,/24px.*1.953/);
+  await btn("Refresh").click();
+  await page.getByText("Current",{exact:true}).waitFor();
+  assert.equal(await picker.inputValue(),"63");
+  assert.equal(await current.getAttribute("aria-label"),"LINK[4]");
+  assert.equal(await transform(),zoom);
+  await loc('#stage text[aria-label="J64"]').waitFor();
+  await shot("refreshed");
   await picker.selectOption("31");
   assert.equal(await transform(),zoom);
   await btn("Fit drawing").click();
@@ -245,7 +210,11 @@ async function verify(width,offline) {
   assert.equal(await picker.inputValue(),"31");
   assert.equal(await current.getAttribute("aria-label"),"LINK[4]");
   assert.equal(await loc("#stage [data-contact]").count(),1);
-  await picker.selectOption("0");
+  await openFiles("backplane");
+  assert.equal(await picker.inputValue(),"0");
+  assert.equal(await current.count(),0);
+  assert.equal(await btn("Fit drawing").innerText(),"100%");
+  assert.equal(await loc("#stage [data-contact]").count(),8);
   await loc('#stage text[aria-label="J1"]').waitFor();
   await page.goto(url);
   await loc("#stage svg").waitFor();
@@ -315,7 +284,8 @@ async function verify(width,offline) {
   await btn("3D").click();
   await page.getByText(/3D unavailable/).waitFor();
   for (const [key,signal] of [["sequencer","STEP[1]"],["parallel","RETURN"],["divider","OUT"]]) {
-    await page.goto(url+"?"+key);
+    await btn("Board").click();
+    await openFiles(key);
     const net = loc('#stage g[aria-label="'+signal+'"]');
     await net.waitFor();
     await net.focus();

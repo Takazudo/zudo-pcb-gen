@@ -57,7 +57,10 @@ export async function compile(name:"divider"|"parallel") {
   const result = await generateBoard(ticket,circuit,layout);
   if (!result.ok) throw Error(result.diagnostics[0].message);
   const { compilation,board } = result.snapshot.data;
-  return { sheet:generated(compilation.circuit), board };
+  return { sheet:generated(compilation.circuit), board, files:[
+    {name:name+".json",buffer:circuit},
+    {name:name+".kicad_pcb",buffer:encode(result.snapshot.data.pcb.text)},
+  ] };
 }
 
 // A synthetic 64-port expander backplane. Every header routes the same
@@ -82,5 +85,5 @@ export async function backplane() {
   ]));
   if (!result.ok) throw Error(result.diagnostics[0].message);
   const project = result.snapshot.data;
-  return { sheet:imported(project,encode(network)), board:project.board! };
+  return { sheet:imported(project,encode(network)), board:project.board!,project,network };
 }
