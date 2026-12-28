@@ -4,6 +4,8 @@ import { projectId, type ObjectId } from "../../../packages/contracts/index.ts";
 import { browserProject, Session, type Net, type Project } from "../../../packages/ui/project.ts";
 import { openCopper } from "./features/copper/index.ts";
 import { sceneView } from "./features/scene/index.ts";
+import { renderCircuit, renderDrawing, type PageCursor } from "./features/schematic/index.ts";
+import { bindingFor, circuitProject } from "./features/schematic/project.ts";
 import { example } from "./demo.ts";
 
 const views = ["Board", "Schematic", "3D", "Checks"];
@@ -15,6 +17,7 @@ function Shell() {
       <strong>Zudo PCB</strong><span id="title" />
       <button data-command="open">Open JSON</button>
       <input type="file" accept=".json" hidden id="file" />
+      <input type="file" accept=".json,.kicad_pcb,.kicad_sch,.net" multiple hidden id="circuit-files" />
     </header>
     <nav aria-label="Views" class="flex gap-control-gap">
       {views.map(name => <button data-command={name}>{name}</button>)}
@@ -50,6 +53,7 @@ function Shell() {
       <p>1–4　Switch views</p><p>C　Copper inspector</p><p>/　Find a net or pin</p>
       <p>+ / −　Zoom　 ·　0　Fit</p><p>Drag or arrow keys　Pan drawing</p>
       <p>3D　Drag or arrows to orbit · Shift to pan · / to find PCB nets</p>
+      <p>Open circuit files…　Choose a board with matching circuit JSON or schematic and .net export.</p>
       <p>Shift + F10　Net actions</p><p>Esc　Dismiss or clear selection</p>
       <button data-command="close">Close</button>
     </dialog>
@@ -62,6 +66,9 @@ const stage = el("stage"), popup = el("popup"), search = el("search") as HTMLInp
 const file = el("file") as HTMLInputElement;
 const help = document.querySelector("dialog")!;
 const session = new Session();
+const binding = () => bindingFor(session.snapshot?.data);
+let cursor: PageCursor = {};
+let manifest: string | undefined;
 const preview = sceneView();
 let view = views[0]!, isolated = false;
 const hidden = new Set<string>();
@@ -79,7 +86,13 @@ function node(tag: string, text: string) {
 function netButton(net: Net) {
   const button = node("button", net.name);
   button.dataset.net = net.id;
-  button.dataset.layer = net.layer;
+  const lands = binding()?.lands.get(net.id);
+  if (!lands) button.dataset.layer = net.layer;
+  else {
+    const query = search.value.trim().toLowerCase();
+    const matches = new Set(lands.filter(p=>p.label.toLowerCase()===query).map(p=>p.terminal));
+    if (matches.size===1) button.dataset.terminal = [...matches][0]!;
+  }
   button.title = net.name;
   button.setAttribute("aria-pressed", String(net.id === session.selected));
   return button;
@@ -88,6 +101,11 @@ function list() {
   const query = search.value.trim().toLowerCase();
   const matches = nets().filter(net => [net.name, ...net.pins.map(pin => pin.label)]
     .some(text => text.toLowerCase().includes(query)));
+  // Rank the unique logical terminal first for both the list and Enter.
+  // Repeated physical lands of a single pin are counted only once.
+  const exact = matches.flatMap(net => net.pins.filter(pin =>
+    pin.label.toLowerCase()===query).map(()=>net));
+  if (exact.length===1) matches.unshift(...matches.splice(matches.indexOf(exact[0]!),1));
   el("nets").replaceChildren(...matches.map(netButton));
   if (!matches.length) el("nets").append(node("p", query ? "No matches" : "No nets"));
 }
@@ -104,13 +122,16 @@ function transform() {
   if (drawing) drawing.style.transform = "translate("+x+"px,"+y+"px) scale("+zoom+")";
   command("fit").textContent = Math.round(zoom*100) + "%";
 }
+// Keep guides clickable, with a single focusable owner per net.
+const guideOwners = new WeakMap<Element,SVGElement>();
 function draw() {
   preview.detach();
   stage.replaceChildren();
   const board = view === "Board";
+  const circuit = binding();
   el("tools").hidden = !board && view !== "Schematic";
   for (const layer of ["F.Cu","B.Cu"]) {
-    command(layer).hidden = !board;
+    command(layer).hidden = !board || !!circuit;
     command(layer).setAttribute("aria-pressed", String(!hidden.has(layer)));
   }
   command("isolate").disabled = !current();
@@ -123,34 +144,52 @@ function draw() {
     return stage.append(report);
   }
   if (!nets().length) return stage.append(node("p","Empty project · No nets to display"));
+  if (!board) return stage.append(circuit
+    ? renderCircuit(circuit.sheet,session.selected,isolated,cursor)
+    : renderDrawing(nets(),session.selected,isolated));
   const sheet = svg("svg", { viewBox: "0 0 720 480", "aria-label": view });
   const frame = svg("g", { transform: "translate(40 40)" });
   sheet.append(frame);
-  if (board) {
-    frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
-    for (const x of [30,610]) for (const y of [30,370])
-      frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
-  }
+  frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
+  if (!circuit) for (const x of [30,610]) for (const y of [30,370])
+    frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
+  const dense = circuit && circuit.sheet.parts.length>12;
+  // All projected guides must paint below every terminal, regardless of net order.
+  const guides = svg("g",{"aria-hidden":"true"});
+  if (circuit) frame.append(guides);
   let count = 0;
-  nets().forEach((net, i) => {
+  nets().forEach(net => {
     const selected = session.selected === net.id;
-    if ((isolated && !selected) || (board && hidden.has(net.layer))) return;
+    if ((isolated && !selected) || (!circuit && hidden.has(net.layer))) return;
     count++;
-    const row = 400*(i+.5)/nets().length;
-    const pins = net.pins.map((pin,index) => board ? pin : {
-      ...pin, x: 64 + 512*index/(net.pins.length-1), y: row,
-    });
-    const group = svg("g", { "data-net":net.id, "data-layer":net.layer,
+    const lands = circuit?.lands.get(net.id);
+    const pins = lands ?? net.pins;
+    const group = svg("g", { "data-net":net.id,
       "aria-label":net.name, "aria-pressed":String(selected), role:"button", tabindex:0 });
-    group.append(svg("title",{},net.name.slice(0,20)));
-    group.append(svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
-      fill:"none",stroke:"currentColor","stroke-width":board?10:4,"stroke-linejoin":"round" }));
-    for (const pin of pins) {
-      group.append(svg("circle", { cx:pin.x, cy:pin.y, r:board?16:8, fill:"#142330",
-        stroke:board?"#edc383":"currentColor","stroke-width":board?9:3 }));
-      group.append(svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12)));
+    if (circuit) group.style.setProperty("--layer","var(--accent)");
+    else group.setAttribute("data-layer",net.layer);
+    group.append(svg("title",{},net.name));
+    const guide = svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
+      fill:"none",stroke:"currentColor","stroke-width":dense?2:10,"stroke-linejoin":"round" });
+    if (circuit) {
+      guide.setAttribute("color",selected ? "#ffe477" : "var(--accent)");
+      guide.setAttribute("cursor","pointer");
+      guides.append(guide);
+      guideOwners.set(guide,group);
+    } else group.append(guide);
+    for (const [index,pin] of pins.entries()) {
+      const pad = svg("circle", { cx:pin.x, cy:pin.y, r:dense?3:16, fill:"#142330",
+        stroke:"#edc383","stroke-width":dense?1:9 });
+      const terminal = lands?.[index]?.terminal;
+      if (terminal) pad.dataset.terminal = terminal;
+      pad.append(svg("title",{},pin.label));
+      group.append(pad);
+      if (!dense) {
+        const label = svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12));
+        if (terminal) label.dataset.terminal = terminal;
+        group.append(label);
+      }
     }
-    if (!board) group.append(svg("text",{x:135,y:row+22},net.name.slice(0,20)));
     frame.append(group);
   });
   stage.append(count ? sheet : node("p","No visible nets · Check layers or isolation"));
@@ -159,7 +198,18 @@ function draw() {
 function render() {
   const focus = document.activeElement;
   const id = focus?.getAttribute("data-net");
+  const pageControl = focus && stage.contains(focus) && focus.matches("select,button")
+    ? focus.getAttribute("aria-label") : null;
   const parent = focus && stage.contains(focus) ? stage : el("nets");
+  const circuit = binding();
+  // Only Session accepts a read. An equivalent refresh can reuse a page
+  // anchor, but a new resource set must not inherit snapshot-local IDs.
+  const next = session.snapshot?.revision.manifest;
+  if (manifest !== next) {
+    cursor = {};
+    if (manifest && circuit) session.selected = undefined;
+    manifest = next;
+  }
   const net = current();
   if (!net) isolated = false;
   const scene = view === "3D";
@@ -168,7 +218,8 @@ function render() {
   command("refresh").hidden = scene;
   status.value = scene ? "Separate from JSON and Copper" : session.status;
   document.querySelector("output")!.title = status.value;
-  el("title").textContent = scene ? "Independent PCB" : session.snapshot?.data.title ?? "Snapshot";
+  el("title").textContent = scene ? "Independent PCB" :
+    (circuit && view==="Board" ? "Pad projection · " : "")+(session.snapshot?.data.title ?? "Snapshot");
   el("title").title = el("title").textContent!;
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
@@ -178,13 +229,19 @@ function render() {
   const details = el("details");
   details.replaceChildren();
   if (net) {
-    details.append(node("h3", net.name),node("p",net.layer+" · "+net.pins.length+" pins"),
+    details.append(node("h3", net.name),node("p",(circuit ? "Logical" : net.layer)+" · "+net.pins.length+" pins"),
       node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
   } else details.append(node("p","Select a net to inspect its pins."));
   if (scene) preview.focus();
+  else if (pageControl) {
+    const control = stage.querySelector<HTMLElement>('[aria-label="'+pageControl+'"]:enabled');
+    (control ?? stage).focus({preventScroll:true});
+  }
   else if (id) (parent.querySelector<HTMLElement>('[data-net="'+id+'"]') ?? stage).focus({preventScroll:true});
 }
 function open(project: Project) {
+  cursor = {};
+  manifest = undefined;
   search.value = "";
   hidden.clear();
   for (const name of views) cameras.set(name, home());
@@ -199,23 +256,31 @@ file.onchange = () => {
     return source.arrayBuffer();
   }));
 };
+const groupFiles = el("circuit-files") as HTMLInputElement;
+groupFiles.onchange = () => {
+  const files = Array.from(groupFiles.files ?? []);
+  groupFiles.value = "";
+  if (files.length) open(circuitProject(files));
+};
 search.oninput = list;
 
 let opener: HTMLElement | SVGElement = stage;
 let target: ObjectId | undefined;
+let targetTerminal: ObjectId | undefined;
 let nested = false;
 function dismiss(restore = true) {
   if (popup.hidden) return;
   popup.hidden = true;
   if (restore) (opener.isConnected ? opener : stage).focus();
 }
-function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false) {
+function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false, terminal?:ObjectId) {
+  targetTerminal = terminal ?? anchor.dataset.terminal as ObjectId | undefined;
   nested = sub;
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
   const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
     view === "3D" ? ["Switch view ›","Copper inspector",...(preview.available ? ["Open PCB"] : []),"Shortcuts"] :
-    ["Switch view ›","Copper inspector","Open JSON","Load example","Refresh","Shortcuts"];
+    ["Switch view ›","Copper inspector","Open JSON","Open circuit files…","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
     const button = node("button",action);
     button.dataset.command = action;
@@ -227,13 +292,17 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   popup.style.top = Math.max(4,Math.min(y,innerHeight-popup.offsetHeight-4))+"px";
   popup.querySelector("button")!.focus();
 }
-function run(action: string, id?: ObjectId) {
+function run(action: string, id?: ObjectId, terminal?: ObjectId) {
   if (action === "Switch view ›") return menu(opener,popup.offsetLeft,popup.offsetTop,true);
   dismiss();
   if (id) {
     const net = nets().find(candidate => candidate.id === id);
     if (!net) return;
     session.selected = net.id;
+    if (binding()) {
+      if (terminal) cursor.anchor = terminal;
+      cursor.revealSelection = true;
+    }
     // Explicit navigation reveals only the target layer. A view switch or
     // refresh alone must never override the user's layer choices.
     if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
@@ -262,6 +331,7 @@ function run(action: string, id?: ObjectId) {
     case "Shortcuts": return help.showModal();
     case "close": return help.close();
     case "open": case "Open JSON": return file.click();
+    case "Open circuit files…": return groupFiles.click();
     case "Load example": return open(demo);
     case "refresh": case "Refresh": return void session.refresh();
     case "Show on board": view = "Board"; break;
@@ -278,7 +348,10 @@ function run(action: string, id?: ObjectId) {
   if (leavingScene) command(view).focus();
 }
 
-const item = (event: Event) => (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
+const terminalOf = (event:Event) =>
+  (event.target as Element).closest<HTMLElement|SVGElement>("[data-terminal]")?.dataset.terminal as ObjectId | undefined;
+const item = (event: Event) => guideOwners.get(event.target as Element) ??
+  (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
 document.addEventListener("pointerdown", event => {
   if (!popup.contains(event.target as Node)) dismiss(false);
 });
@@ -286,14 +359,17 @@ document.addEventListener("click", event => {
   const button = (event.target as Element).closest("button");
   const net = item(event);
   if (button?.dataset.command === "Copper inspector" && !popup.contains(button)) button.focus();
-  if (net) run("Inspect net", net.dataset.net as ObjectId);
-  else if (button?.dataset.command) run(button.dataset.command, popup.contains(button) ? target : undefined);
+  if (net) run("Inspect net", net.dataset.net as ObjectId, terminalOf(event));
+  else if (button?.dataset.command) {
+    if (popup.contains(button)) run(button.dataset.command,target,targetTerminal);
+    else run(button.dataset.command);
+  }
 });
 document.addEventListener("contextmenu", event => {
   const net = item(event);
   if (!net) return;
   event.preventDefault();
-  menu(net,event.clientX,event.clientY);
+  menu(net,event.clientX,event.clientY,false,terminalOf(event));
 });
 window.addEventListener("resize", () => dismiss());
 document.addEventListener("keydown", e => {
