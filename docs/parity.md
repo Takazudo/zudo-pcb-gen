@@ -1,29 +1,32 @@
 # Feature and verification matrix
 
-Only the first row has foundation implementation evidence. Every subsequent
-row is a future gate. A fixture match covers just the measured properties.
-An unrun check is unknown, even when a neighboring test passes.
+[Integrated qualification](qualification.md) records the synthetic inputs,
+checks and evidence boundaries for [K](https://github.com/Takazudo/zudo-pcb-gen/issues/6).
+A passing row covers only the listed behavior. Each link leads to the
+corresponding contract or test. No general KiCad equivalence is established.
 
-| Area | Owner and status | Independent acceptance evidence |
+| Area | Measured software behavior | Open limits |
 | --- | --- | --- |
-| Units, identities, input revisions, packaging | A, implemented | Exact decimal boundaries, duplicate and race negatives, independent manifest vector, staged hashes and browser signal/CSS verification |
-| KiCad project import and round trip | B, pending | Versioned native load, multi-sheet identities, library resolution, unknown data preservation, export and semantic comparison |
-| Application shell and snapshot inspection | C, pending | Actual built offline and browser routes, keyboard and pointer commands, focus and geometry, paired visuals and separate review |
-| Circuit JSON and compiler | D, pending | Versioned schema, deterministic logical output, invalid input diagnostics and independent pin/net expectations |
-| Copper tracing | E, pending | Geometric contact versus logical intent, same-net cuts, cross-net faults, plated spans, layer changes, zones and fill freshness |
-| Board and component 3D | F, pending | Compare origin, transforms, holes and model placement against native output. Exercise missing assets and WebGL fallback |
-| Schematic to board | G, pending | Preserve existing placement and routing, compare independently exported pin sets and board parity |
-| Interactive schematics | H, pending | Net topology, readability, cross-probing and deterministic rendered examples |
-| Local desktop | T, pending | Authorized project scope, consecutive saves, stale recovery and real packaged native events |
-| Documentation and agent workflow | I, pending | Rebuild from readable source and reproduce a change without hidden state |
-| Placement, routing, checks and fabrication preparation | J, pending | Native ERC, DRC and parity with negative controls, independent plot and drill readback, assembly orientation and vendor-specific review |
-| Integrated acceptance | K, pending | Fresh end-to-end build, exact-head checks, human, native and platform gates, explicit remaining exceptions |
+| [A · Foundation](../packages/contracts/index.test.ts) | Units, identities, revision races, file policy and approved host assets | The four-asset probe is a build test. Use C for the application. |
+| [B · KiCad](../packages/kicad/README.md) | Versioned projection, repeated sheets, local libraries, original bytes and targeted value preview | Host supplies authorized files. No arbitrary project rewrite or lossless semantic round trip claim. |
+| [C · Viewer](../apps/viewer/README.md) | Built SPA and standalone document, commands, focus, keyboard, pointer, refresh and stale states | English, fixed dark palette, browser file snapshots. No automatic filesystem watch. |
+| [D · Compiler](../packages/compiler/README.md) | Circuit v1 validation, deterministic output, independent terminal expectations and local synthetic footprints | Limited symbols, topology and library mappings. External parts unverified. |
+| [E · Copper](../packages/connectivity/README.md) | Same-net contact, physical pad occurrences, layer spans, simulated cuts and stored fill polygons | Cannot establish fill freshness, cross-net clearance or DRC. |
+| [F · Scene](../packages/scene/README.md) | Canvas 2D projection, holes, box transforms, missing bodies and unavailable-canvas fallback | Illustrative surfaces and envelopes. No arbitrary CAD model import or collision check. |
+| [G · Board generation](../packages/board-generator/README.md) | Explicit placement, routed identity, receipt replay and stale-board rejection | Generated subset only. No preservation guarantee for arbitrary native edits. |
+| [H · Schematics](../packages/schematic-layout/README.md) | Terminal mapping, multiple lands, page navigation and cross-probing in the structured view | Single-sheet imported projection needs a matching export. Matching pins alone cannot prove freshness. |
+| [I · Field guide](workflow/README.md) | Two regenerated examples, source change, checked verification table and internal links | Empty component catalog. CAD and placement evidence remain absent. |
+| [J · Routing](../packages/router/README.md) | Additive library proposals, bounded rules and in-memory Route RC interaction | Imported boards are inspection-only. General project routing, persistent edits and save conflict handling remain open. |
+| [J · Artifact checks](../packages/fabrication/README.md) | Synthetic plot, drill, assembly and receipt checks. Historical native results are linked in K. | Limited dialect and profiles. Approval remains false. No qualified parts, vendor or fabrication acceptance. |
+| [T · Desktop](https://github.com/Takazudo/zudo-pcb-gen/pull/25) | Separate draft with Linux and mocked bridge evidence | Outside this checkout. Native packaged macOS acceptance remains open. |
+| [K · Integration](../tests/qualification.test.mjs) | Both routed examples re-imported across the schematic, copper, scene and preflight boundaries | Exact review and integration tracked in #6. Fresh native, desktop, hardware and vendor gates remain separate. |
 
 ## Native reference protocol
 
-The available CLI reported 9.0.2. The required 10.0.x deliberate-fault suite
-is **NOT RUN**. No native baseline, manufacturing or platform qualification
-is claimed. B must record version, enabled flags from the installed command,
+K found CLI 9.0.2. The required fresh 10.0.x deliberate-fault suite is
+**NOT RUN** here. See [prior synthetic evidence](qualification.md#native-evidence)
+for the specific revisions and cases tested elsewhere. For an authorized
+native run record the version, enabled flags from the installed command,
 fixture revision, rule configuration, command status, ignored checks and
 new report bytes. Use a disposable project copy, isolated writable profile,
 cache and library tables and a fresh output directory per case.
