@@ -24,6 +24,14 @@ async function inspect(candidate, text = candidate.pcb.text) {
   assert.ok(result.ok, JSON.stringify(result.diagnostics));
   const project = result.snapshot.data;
   for (const [path, bytes] of files) assert.deepEqual(Buffer.from(project.original(path)), bytes);
+  // Pin pairing uses the logical design and cannot detect a changed sheet value.
+  // Compare every imported occurrence without depending on symbol order.
+  assert.equal(project.sheets.length, 1);
+  assert.deepEqual(
+    project.sheets[0].symbols.map(s => [s.reference, s.value]).sort(),
+    compilation.circuit.components.map(c => [c.ref, c.value]).sort(),
+    "Imported schematic values differ from the compiled circuit",
+  );
   const { board, documents } = project;
   const graph = inspectCopper(board, result.diagnostics, documents.get(pcb.name));
   return { board, graph, sheet: generated(compilation.circuit), bytes: files.get(pcb.name) };
@@ -137,6 +145,18 @@ test("two lands can share a pin but a conflicting assignment blocks pairing", as
   assert.equal(graph.nets.get("/RETURN").groups.length, 2);
   const conflict = await inspect(candidate, change(extra, pad, pad.replace('2 "/RETURN"', '1 "/SIGNAL"')));
   assert.throws(() => pairBoard(conflict.sheet, conflict.board, "local"), /Board terminal mismatch/);
+});
+
+test("a value changed only in the emitted schematic fails re-import comparison", async () => {
+  const { candidate } = await prepare("parallel");
+  const altered = structuredClone(candidate);
+  const file = altered.compilation.files.find(f => f.name === "parallel.kicad_sch");
+  file.text = change(file.text, '(property "Value" "47k"', '(property "Value" "22k"');
+  await assert.rejects(inspect(altered), {
+    code: "ERR_ASSERTION",
+    actual: [["C4", "100nF"], ["R8", "22k"]],
+    expected: [["C4", "100nF"], ["R8", "47k"]],
+  });
 });
 
 test("board-only value and rotation errors disagree with independent placement rows", async () => {
