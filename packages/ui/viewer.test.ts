@@ -950,7 +950,9 @@ async function checkToolChanges(page:Page, shot:(name:string)=>Promise<void>) {
   await delay();
   await btn("3D").click();
   await openManual();
+  await highlight.focus();
   await finish();
+  assert.ok(await highlight.evaluate(e=>e===document.activeElement));
   const lateScene=await stage.getByText(manual.name,{exact:true}).isVisible();
   await shot("manual-after-read");
   if (lateScene) {

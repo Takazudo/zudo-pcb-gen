@@ -303,6 +303,8 @@ function render() {
   const net = current();
   if (!net) isolated = false;
   const scene = view === "3D";
+  // A newly mounted manual board needs keyboard focus, a continuing one keeps its own.
+  const continuingManual = scene && preview.manual;
   el("workspace").classList.toggle("scene", scene);
   command("open").hidden = scene;
   command("refresh").hidden = scene;
@@ -311,7 +313,7 @@ function render() {
   el("title").textContent = scene ? "Independent PCB" :
     (circuit && view==="Board" ? "Pad projection · " : "")+(session.snapshot?.data.title ?? "Snapshot");
   el("title").title = el("title").textContent!;
-  if (scene) sceneMode(!!circuit && !preview.manual);
+  if (scene) sceneMode(!!circuit && !continuingManual);
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
   draw();
@@ -332,7 +334,7 @@ function render() {
     details.append(node("h3", net.name),node("p",(circuit ? "Logical" : net.layer)+" · "+net.pins.length+" pins"),
       node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
   } else details.append(node("p","Select a net to inspect its pins."));
-  if (scene && !preview.manual) preview.focus();
+  if (scene && !continuingManual) preview.focus();
   else if (pageControl) {
     const control = stage.querySelector<HTMLElement>('[aria-label="'+pageControl+'"]:enabled');
     (control ?? stage).focus({preventScroll:true});
