@@ -33,7 +33,7 @@ type Options = { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer
 
 // Replace only execFile in this test process. Real project import, file IO,
 // report readers, process error guard and control checks still run.
-async function suite(t: TestContext, fault = "", target = 3) {
+async function suite(t: TestContext, fault = "", target = 3, laterBuild?: string) {
   const controller = new AbortController();
   const dirs = new Set<string>();
   const records: object[] = [];
@@ -45,15 +45,17 @@ async function suite(t: TestContext, fault = "", target = 3) {
     assert.equal(opts.maxBuffer, 4_194_304);
     assert.equal(opts.killSignal, "SIGKILL");
     assert.equal(env.HOME, join(cwd, "profile"));
+    const index = args.length === 1 ? dirs.size : dirs.size - 1;
+    const build = index >= target && laterBuild ? laterBuild : "10.0.9+1";
+    const version = build.split("+")[0]!;
     if (args.length === 1) {
       assert(!dirs.has(cwd));
       dirs.add(cwd);
-      return done(null, "10.0.9");
+      return done(null, version);
     }
-    const index = dirs.size - 1;
     const inject = index === target ? fault : "";
     if (args[0] === "version") return done(null, inject === "build" ?
-      "Version: 10.0.6, release build" : "Version: 10.0.9+1, release build");
+      "Version: 10.0.6, release build" : `Version: ${build}, release build`);
     if (args.includes("--help")) return done(null,
       "--severity-all --format --exit-code-violations --schematic-parity --exclude-drawing-sheet");
     const write = (name: string, body: string) => writeFileSync(join(cwd, name), body, { flag: "wx" });
@@ -67,7 +69,7 @@ async function suite(t: TestContext, fault = "", target = 3) {
       return done(null, "");
     }
     const header = { $schema: "https://schemas.kicad.org/" + args[1] + ".v1.json",
-      source: args.at(-1), kicad_version: "10.0.9", coordinate_units: "mm",
+      source: args.at(-1), kicad_version: version, coordinate_units: "mm",
       included_severities: ["error", "warning"], date: "2026-01-01T01:02:03", ignored_checks: [] };
     if (args[1] === "erc") {
       const uuid_path = index === 1 ? "/553d3329-ba11-83ff-9dbd-cb577b0cffd2" : "/8a9ecd5e-d478-805f-ab0f-061e523e050c";
@@ -106,6 +108,15 @@ async function suite(t: TestContext, fault = "", target = 3) {
   const rows = records as Row[];
   assert.deepEqual(rows.map(r => r.label), labels.slice(0, fault === "cancel" ? target + 1 : 5));
   assert.equal(dirs.size, rows.length);
+  if (laterBuild) {
+    assert.equal(code, 1);
+    assert.deepEqual(rows.map(r => r.result), Array(5).fill("passed"));
+    assert.deepEqual(rows.map(r => r.trace.build), ["10.0.9+1", "10.0.9+1", "10.0.9+1", laterBuild, laterBuild]);
+    assert.deepEqual(rows.map(r => r.trace.version), rows.map(r => r.trace.build!.split("+")[0]));
+    assert.deepEqual(summary, { summary: "KiCad release or build drift", buildDrift: true,
+      passed: 5, expected: 5, cancelled: false });
+    return rows[target]!;
+  }
   assert.equal(code, fault ? 1 : 0);
   assert.deepEqual(rows.map(r => r.result), rows.map((_, i) =>
     fault && i === target ? fault === "cancel" ? "cancelled" : "failed" : "passed"));
@@ -142,4 +153,10 @@ for (const fault of ["timeout", "killed", "bad", "missing", "exit", "zero", "can
 }
 for (const fault of ["build", "dirty", "parts", "svg"]) {
   test("clean divider rejects " + fault, async t => { await suite(t, fault, 0); });
+}
+
+for (const build of ["10.0.9+2", "10.0.6"]) {
+  test("suite rejects drift from 10.0.9+1 to " + build + " despite five valid results", async t => {
+    await suite(t, "", 3, build);
+  });
 }

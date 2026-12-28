@@ -38,7 +38,11 @@ and 4 MiB output buffer limit per stream. Captured files must be regular,
 nonempty and at most 16 MiB each. An unexpected exit, signal, timeout or
 invalid report fails that case and the next case still runs. SIGINT or
 SIGTERM cancels the suite. Require exit zero, five passed cases and the
-summary “All five native checks completed” for native success.
+summary “All five native checks completed” for native success. All five
+cases must use the same short release and full build, including any build
+suffix. A change in either leaves each case result intact and allows later
+cases to run. The summary then reports `buildDrift: true` and the process
+exits nonzero, even when all five cases passed individually.
 
 All cases require clean ERC, expected netlist terminals, values and
 footprints, no terminal differences and complete SVG export. Divider,

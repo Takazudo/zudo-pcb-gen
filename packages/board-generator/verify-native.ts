@@ -71,6 +71,8 @@ export async function runControls(cli: string, signal = new AbortController().si
   emit: (record: object) => void = record => console.log(JSON.stringify(record))) {
   const dry = cli === "--describe";
   const os = { platform: process.platform, release: release(), arch: process.arch };
+  const releases = new Set<string>();
+  const builds = new Set<string>();
   let passed = 0;
   for (const [index, label] of labels.entries()) {
     const trace = diagnostics();
@@ -101,12 +103,18 @@ export async function runControls(cli: string, signal = new AbortController().si
       emit({ ...record, stage, result: signal.aborted ? "cancelled" : "failed" });
       if (signal.aborted) break;
       continue;
+    } finally {
+      if (trace.version) releases.add(trace.version);
+      if (trace.build) builds.add(trace.build);
     }
     passed++;
     emit({ ...record, result: dry ? "NOT RUN" : "passed" });
   }
-  const ok = passed === labels.length && !signal.aborted;
-  emit({ summary: !ok ? "Incomplete native checks" : dry ? "Native checks NOT RUN" : "All five native checks completed",
+  const buildDrift = releases.size > 1 || builds.size > 1;
+  const ok = passed === labels.length && !signal.aborted && !buildDrift;
+  const summary = buildDrift ? "KiCad release or build drift" : !ok ? "Incomplete native checks" :
+    dry ? "Native checks NOT RUN" : "All five native checks completed";
+  emit({ summary, ...(buildDrift && { buildDrift }),
     passed: dry ? 0 : passed, expected: labels.length, cancelled: signal.aborted });
   return ok ? 0 : 1;
 }
