@@ -40,8 +40,9 @@ inspection and a [source edit](docs/workflow/author.md). See the
 [circuit schema](packages/circuit/README.md) and
 [board generator](packages/board-generator/README.md) for supported inputs.
 
-In **Copper → Route RC**, you can preview, accept and undo a route in
-memory. The [router](packages/router/README.md) supports a limited set of
+In **Copper → Route RC**, you can preview and accept a route in memory.
+Undo and redo apply only to bends before acceptance. Reopening **Route RC**
+resets the example. The [router](packages/router/README.md) supports a limited set of
 generated layouts. Imported boards remain inspection-only. General routing,
 persistent editing and save conflict handling are outside the current workflow.
 
