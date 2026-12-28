@@ -1,14 +1,14 @@
 // Node-only. A trusted host keeps the detached receipt separately from
 // replaceable files. Hashes establish integrity, not signer identity.
 import assert from "node:assert/strict";
-import { validateArtifacts } from "./evidence.ts";
+import { checkBuild, validateArtifacts } from "./evidence.ts";
 import { sha } from "./reviewed.ts";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Mode } from "./jlcpcb.ts";
 
 export { sha };
-export type Context = Readonly<{ route: string; profile: string; mode: Mode; version: string }>;
+export type Context = Readonly<{ route: string; profile: string; mode: Mode; version: string; build: string }>;
 export type Receipt = Readonly<Context & { manifest: string }>;
 const sources = {
   connectivity: "route.json", clearance: "route.json", erc: "erc.json", drc: "drc.json",
@@ -26,17 +26,26 @@ function inventory(files: Files) {
   });
 }
 
-export function verify(receipt: Receipt, current: Context, files: Files) {
+export function verify(receipt: Receipt | Omit<Receipt, "build">, current: Context, files: Files) {
   const manifest = files.get("manifest.json");
   if (!manifest || manifest.byteLength > 65_536 || sha(manifest) !== receipt.manifest) throw Error("Missing or altered manifest");
   const doc = JSON.parse(new TextDecoder().decode(manifest));
   for (const key of ["route", "profile", "mode", "version"] as const) {
     if (!current[key] || receipt[key] !== current[key] || doc.context[key] !== current[key]) throw Error("Stale " + key);
   }
-  if (doc.schema !== 1 || doc.approved !== false || !["bare", "economic"].includes(current.mode) ||
+  if (![1, 2].includes(doc.schema) || doc.approved !== false || !["bare", "economic"].includes(current.mode) ||
       !/^10\.0\.\d+$/.test(current.version)) throw Error("Invalid inspection context");
   const { mode, profile, route, version } = current;
-  assert.deepEqual(doc.context, { mode, profile, route, version });
+  const build = checkBuild(version, current.build);
+  if (doc.schema === 2) {
+    if (!("build" in receipt) || receipt.build !== build) throw Error("Stale build");
+    assert.deepEqual(doc.context, { mode, profile, route, version, build });
+  } else {
+    // Legacy receipts lack the suffix. Always require a separately sourced
+    // full build in current and check the old exports against it below.
+    if ("build" in receipt) throw Error("Unexpected legacy build");
+    assert.deepEqual(doc.context, { mode, profile, route, version });
+  }
   const required = Object.entries(sources).filter(([k]) => k !== "assembly" || current.mode === "economic");
   const outputs = new Map(files);
   outputs.delete("manifest.json");
@@ -52,7 +61,7 @@ export function verify(receipt: Receipt, current: Context, files: Files) {
 }
 
 export async function writePackage(directory: string, context: Context, evidence: Record<string, unknown>, files: Files) {
-  const manifest = JSON.stringify({ schema: 1, approved: false, context, evidence, files: inventory(files) }, null, 2) + "\n";
+  const manifest = JSON.stringify({ schema: 2, approved: false, context, evidence, files: inventory(files) }, null, 2) + "\n";
   const receipt = Object.freeze({ ...context, manifest: sha(manifest) });
   const entries: Files = new Map();
   for (const [name, bytes] of files) entries.set(name, Uint8Array.from(bytes));

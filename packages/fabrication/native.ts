@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkVersion, inspectSynthetic } from "../kicad/native.ts";
-import { exportCommands, profileDigest } from "./evidence.ts";
+import { cliBuild, exportCommands, profileDigest } from "./evidence.ts";
 import { readCam } from "./cam.ts";
 import { assemblyFiles, comparePositions, preflight, type Mode } from "./jlcpcb.ts";
 import { sha, writePackage, type Check, type Files } from "./package.ts";
@@ -35,6 +35,7 @@ async function exportCam(cli: string, version: string, pcb: string, inputs: File
     const run = async (args: string[]) => (await native(cli, args, { cwd, env, signal,
       timeout: 90_000, maxBuffer: 1_048_576 })).stdout;
     assert.equal(checkVersion((await run(["version"])).trim()), version);
+    const build = cliBuild(version, await run(["version", "--format", "about"]));
     const commands = exportCommands(pcb, mode);
     for (const name of [pcb, pcb.replace(/\.kicad_pcb$/, ".kicad_pro")])
       await writeFile(join(cwd, name), inputs.get(name)!, { flag: "wx" });
@@ -50,7 +51,7 @@ async function exportCam(cli: string, version: string, pcb: string, inputs: File
       assert(entry.isFile() && /^[\w.-]+$/.test(entry.name));
       files.set(entry.name, await readFile(join(cwd, "cam", entry.name)));
     }
-    return { commands, files, positions: mode === "economic" ? await readFile(join(cwd, "positions.csv")) : null };
+    return { build, commands, files, positions: mode === "economic" ? await readFile(join(cwd, "positions.csv")) : null };
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -72,9 +73,9 @@ export async function inspect(cli: string, name: Recipe, mode: Mode, directory: 
   assert.deepEqual(proof.logic.terminals.map(t => t.ref + "." + t.pin + " " + t.net).sort(), expected[name]);
   assert.deepEqual(proof.logic.parts.map(p => [p.ref, p.value, p.footprint]).sort(),
     board.footprints.map(p => [p.ref, p.value, p.library]).sort());
-  const context = { mode, route: digest, version: proof.version, profile: profileDigest(mode) };
   const cam = await exportCam(cli, proof.version, pcb.name, inputs, mode, signal);
-  const readback = readCam(candidate, cam.files, proof.version);
+  const context = { mode, route: digest, version: proof.version, build: cam.build, profile: profileDigest(mode) };
+  const readback = readCam(candidate, cam.files, cam.build);
   const files = new Map(cam.files);
   files.set(pcb.name, inputs.get(pcb.name)!);
   const evidence: Partial<Record<Check, object>> = {};

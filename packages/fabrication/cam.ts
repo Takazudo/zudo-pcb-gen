@@ -34,10 +34,7 @@ function plot(lines: string[], purpose: string, project: string, guid: string, v
   const profile = purpose === "Profile";
   const fn = profile ? "Profile,NP" : purpose.replace("SolderMask", "Soldermask");
   const polarity = mask ? "Negative" : "Positive";
-  const commands = lines.filter(s => ![
-    "G04 APERTURE LIST*", "G04 APERTURE END LIST*",
-    "G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*",
-  ].includes(s) && !/^G04 Created by KiCad \(PCBNEW 10\.0\.\d+(\+\d+)?\) date \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\*$/.test(s));
+  const commands = lines.filter(s => s !== "G04 APERTURE LIST*" && s !== "G04 APERTURE END LIST*");
   let i = 0;
   check(commands[i++] === "%TF.GenerationSoftware,KiCad,Pcbnew," + version + "*%" &&
     /^%TF\.CreationDate,\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)\*%$/.test(commands[i++]!) &&
@@ -45,7 +42,10 @@ function plot(lines: string[], purpose: string, project: string, guid: string, v
     commands[i++] === "%TF.SameCoordinates,Original*%" &&
     commands[i++] === "%TF.FileFunction," + fn + "*%" &&
     (profile || commands[i++] === "%TF.FilePolarity," + polarity + "*%") &&
-    commands[i++] === "%FSLAX46Y46*%" && commands[i++] === "%MOMM*%" &&
+    commands[i++] === "%FSLAX46Y46*%" &&
+    commands[i++] === "G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*" &&
+    /^G04 Created by KiCad \(PCBNEW ([^ )]+)\) date \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\*$/.exec(commands[i++]!)?.[1] === version &&
+    commands[i++] === "%MOMM*%" &&
     commands[i++] === "%LPD*%" && commands[i++] === "G01*" && commands.pop() === "M02*", purpose + " header");
   const apertures = new Map<string, Aperture>();
   let tool: Aperture | undefined, net = "", owner = "", last: XY | undefined;
@@ -86,9 +86,13 @@ function plot(lines: string[], purpose: string, project: string, guid: string, v
   return { flashes, strokes, polarity };
 }
 
-function drill(lines: string[]) {
-  const commands = lines.filter(s => !/^; (DRILL file |FORMAT=|#@! TF\.(CreationDate|GenerationSoftware),)/.test(s));
-  check(commands.shift() === "M48" && commands.shift() === "; #@! TF.FileFunction,MixedPlating,1,2" &&
+function drill(commands: string[], version: string) {
+  check(commands.shift() === "M48" &&
+    /^; DRILL file KiCad (\S+) date \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.exec(commands.shift()!)?.[1] === version &&
+    commands.shift() === "; FORMAT={-:-/ absolute / metric / decimal}" &&
+    /^; #@! TF\.CreationDate,\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$/.test(commands.shift()!) &&
+    commands.shift() === "; #@! TF.GenerationSoftware,Kicad,Pcbnew," + version &&
+    commands.shift() === "; #@! TF.FileFunction,MixedPlating,1,2" &&
     commands.shift() === "FMAT,2" && commands.shift() === "METRIC" && commands.pop() === "M30", "drill header");
   const tools = new Map<string, number>();
   let i = 0;
@@ -133,7 +137,7 @@ export function readCam(data: Reference, files: ReadonlyMap<string, Uint8Array>,
     /^(divider|parallel)$/.test(project) && specs.ProjectId.Name === project && specs.ProjectId.Revision === "rev?" &&
     /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(specs.ProjectId.GUID) && mmToNm(String(specs.BoardThickness)) === board.thickness &&
     producer.Vendor === "KiCad" && producer.Application === "Pcbnew" &&
-    /^10\.0\.\d+(\+\d+)?$/.test(producer.Version) && producer.Version.split("+")[0] === version && job.FilesAttributes.length === plots.length, "job");
+    /^10\.0\.\d+(\+\d+)?$/.test(producer.Version) && producer.Version === version && job.FilesAttributes.length === plots.length, "job");
   const [x, y] = [mmToNm(layout.outline.start[0]), mmToNm(layout.outline.start[1])];
   const [u, v] = [mmToNm(layout.outline.end[0]), mmToNm(layout.outline.end[1])];
   const edge: XY[] = [[x, y], [u, y], [u, v], [x, v], [x, y]];
@@ -166,7 +170,7 @@ export function readCam(data: Reference, files: ReadonlyMap<string, Uint8Array>,
     equalRows(flashes, expectedFlashes, purpose + " flashes");
     equalRows(strokes, expectedLines, purpose + " strokes");
   }
-  const hits = drill(read(".drl").split("\n"));
+  const hits = drill(read(".drl").split("\n"), version);
   equalRows(hits, board.vias.map(v => [v.drill!.width, v.centre.x, v.centre.y]), "via drilling");
   return { gerbers: plots.length, traces: board.traces.length, pads: pads.length, holes: hits.length,
     widthNm: u - x, heightNm: v - y };

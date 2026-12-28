@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { example } from "../board-generator/examples.ts";
 import { authorize } from "./reviewed.ts";
-import { profileDigest } from "./evidence.ts";
+import { cliBuild, checkNetlistTool, profileDigest } from "./evidence.ts";
 import { nm } from "../contracts/index.ts";
 import { assemblyFiles, comparePositions, preflight } from "./jlcpcb.ts";
 import { prepare } from "./recipes.ts";
@@ -98,7 +98,8 @@ function oracle() {
       "%TF.ProjectId,divider,64697669-6465-4722-9e6b-696361645f70,rev?*%", "%TF.SameCoordinates,Original*%",
       "%TF.FileFunction," + (role === "Profile" ? "Profile,NP" : role.replace("Mask", "mask")) + "*%",
       ...(role === "Profile" ? [] : ["%TF.FilePolarity," + polarity + "*%"]),
-      "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", ...body, "M02*"].join("\n"));
+      "%FSLAX46Y46*%", "G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*",
+      "G04 Created by KiCad (PCBNEW 10.0.9) date 2026-12-28 00:00:00*", "%MOMM*%", "%LPD*%", "G01*", ...body, "M02*"].join("\n"));
   }
   const vias = ["D12*", "%TO.N,/OUT*%", "X125000000Y-71000000D03*", "X125000000Y-81000000D03*"];
   plot("F_Cu.gtl", "Copper,L1,Top", [...apertures, ...flashes(false), ...vias, "D13*",
@@ -115,7 +116,9 @@ function oracle() {
     "X146000000Y-60000000D01*", "X146000000Y-96000000D01*", "X100000000Y-96000000D01*", "X100000000Y-60000000D01*"]);
   add("-job.gbrjob", JSON.stringify({ GeneralSpecs: { ProjectId: { Name: "divider", GUID: "64697669-6465-4722-9e6b-696361645f70", Revision: "rev?" }, BoardThickness: 1.6, LayerNumber: 2 },
     Header: { GenerationSoftware: { Vendor: "KiCad", Application: "Pcbnew", Version: "10.0.9" } }, FilesAttributes: inventory }));
-  add(".drl", ["M48", "; #@! TF.FileFunction,MixedPlating,1,2", "FMAT,2", "METRIC",
+  add(".drl", ["M48", "; DRILL file KiCad 10.0.9 date 2026-12-28T00:00:00",
+    "; FORMAT={-:-/ absolute / metric / decimal}", "; #@! TF.CreationDate,2026-12-28T00:00:00Z",
+    "; #@! TF.GenerationSoftware,Kicad,Pcbnew,10.0.9", "; #@! TF.FileFunction,MixedPlating,1,2", "FMAT,2", "METRIC",
     "; #@! TA.AperFunction,Plated,PTH,ViaDrill", "T1C0.500", "%", "G90", "G05", "T1", "X125Y-71", "X125Y-81", "M30"].join("\n"));
   return files;
 }
@@ -154,9 +157,45 @@ test("detached receipt rejects a stale profile and missing, failed or stale inde
       evidence: { connectivity: entry }, files: [{ name: "route.json", bytes: 2, sha256: sha("{}") }] }));
     const receipt = { ...context, manifest: sha(manifest) };
     const files = new Map([["manifest.json", manifest], ["route.json", Buffer.from("{}")]]);
-    assert.throws(() => verify(receipt, context, files), /connectivity/);
-    assert.throws(() => verify(receipt, { ...context, profile: sha("changed") }, files), /Stale profile/);
+    const current = { ...context, build: "10.0.9" };
+    assert.throws(() => verify(receipt, current, files), /connectivity/);
+    assert.throws(() => verify(receipt, { ...current, profile: sha("changed") }, files), /Stale profile/);
     files.set("route.json", Buffer.from("[]"));
-    assert.throws(() => verify(receipt, context, files), /inventory/);
+    assert.throws(() => verify(receipt, current, files), /inventory/);
   }
+});
+
+test("the authorized CLI build must match both producers in every plot and drill file", async () => {
+  const { candidate } = await prepare("divider");
+  const build = cliBuild("10.0.9", "Application: kicad-cli\r\nVersion: 10.0.9+1, release build\r\n");
+  assert.equal(build, "10.0.9+1");
+  const files = new Map([...oracle()].map(([key, bytes]) =>
+    [key, Buffer.from(Buffer.from(bytes).toString().replaceAll("10.0.9", build))]));
+  assert.equal(readCam(candidate, files, build).holes, 2);
+  // An internally consistent set from a different build still fails.
+  assert.throws(() => readCam(candidate, files, "10.0.9+2"), /CAM mismatch in job/);
+  for (const [name, before] of [
+    ["divider-F_Cu.gtl", "PCBNEW 10.0.9+1"], ["divider-B_Cu.gbl", "Pcbnew,10.0.9+1"],
+    ["divider.drl", "DRILL file KiCad 10.0.9+1"], ["divider.drl", "Kicad,Pcbnew,10.0.9+1"],
+  ] as const) {
+    const valid = files.get(name)!.toString();
+    assert(valid.includes(before));
+    for (const change of ["10.0.8+1", "10.0.9", "10.0.9+2", ""]) {
+      const bad = Buffer.from(valid.replace(before, before.replace(build, change)));
+      assert.throws(() => readCam(candidate, new Map(files).set(name, bad), build), /CAM mismatch/);
+    }
+  }
+});
+
+test("only unambiguous CLI release builds and a single matching Eeschema tool are accepted", () => {
+  const banner = "Version: 10.0.9, release build";
+  assert.equal(cliBuild("10.0.9", banner), "10.0.9");
+  for (const bad of ["", banner + "\n" + banner, banner.replace("9", "8"), banner.replace("9", "9+1.2")])
+    assert.throws(() => cliBuild("10.0.9", bad), /build/);
+  const tool = '(tool "Eeschema 10.0.9+1")';
+  const check = (line: string) => checkNetlistTool(Buffer.from("(export (design " + line + "))"), "10.0.9+1");
+  check(tool);
+  for (const bad of ["", tool + tool, tool.replace("9", "8"), tool.replace("+1", "+2"),
+    tool.replace("+1", ""), tool.replace("Eeschema", "Pcbnew"), tool.replace(")", " extra)")])
+    assert.throws(() => check(bad), /tool|producer/);
 });

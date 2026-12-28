@@ -18,7 +18,9 @@ node packages/fabrication/verify-native.ts "$VERIFIED_KICAD_CLI" "$out/run"
 
 Require exit zero, both detached receipt lines and the completion line.
 The harness also tries to issue fresh receipts after changing the evidence
-in memory. Expect 16 rejected divider cases and 12 rejected RC cases.
+in memory. Expect 23 rejected divider cases and 19 rejected RC cases.
+These include separate changes to each producer annotation and a changed
+netlist or SVG with a recalculated native output hash.
 Keep the receipt lines separately from the output. Discard partial evidence
 after interruption. Native output includes timestamps and scratch paths,
 so compare measured properties across runs. Each package has its own
@@ -88,12 +90,24 @@ The native CSV is joined by unique reference and includes test-pad positions.
 
 Use [verify](package.ts) with a trusted detached receipt, an independently
 current context and the complete map of filename to bytes. Obtain the current
-route digest from a new `prepare` run, the current CLI version from the
-authorized binary, and the effective digest from
+route digest from a new `prepare` run and the effective digest from
 [`profileDigest(mode)`](evidence.ts). The digest covers the assumptions
-and fabrication limits, plus assembly limits in economic mode. Older
-receipts lack this evidence and must be regenerated. Reconstructing current
-inputs or the trusted receipt from the package defeats drift detection.
+and fabrication limits, plus assembly limits in economic mode.
+
+Query the authorized binary independently for `version` and
+`version --format about`. Pass the trimmed release and the second output
+to [`cliBuild`](evidence.ts) to obtain the full build. For example, the
+tested CLI reports release `10.0.9` and build `10.0.9+1`. ERC and DRC
+must match the release. The netlist tool, Gerber job, both producer fields
+in every plot and both drill annotations must match the full build.
+The SVG identifies Eeschema without a version. The position CSV has no
+producer tag. Unsupported banner and header formats stop inspection.
+
+Schema 2 records the full build in both manifest and receipt. A schema 1
+receipt with a complete inventory can still be checked against the
+independently supplied build. Regenerate older incomplete packages.
+Reconstructing current inputs or the trusted receipt from the package
+defeats drift detection.
 An altered artifact, stale context, failed check or missing evidence blocks
 verification. Hashes cannot authenticate a replaced receipt. Success means
 the synthetic inspection completed. Manufacturing approval stays blocked.

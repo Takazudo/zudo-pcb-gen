@@ -14,6 +14,8 @@ async function controls(dir: string, name: Recipe, receipt: Receipt) {
   const manifest = JSON.parse(Buffer.from(files.get("manifest.json")!).toString());
   const { context, evidence } = manifest;
   assert.deepEqual(verify(receipt, context, files), { approved: false, inspectionComplete: true });
+  const otherBuild = context.build === context.version ? context.version + "+1" : context.version;
+  assert.throws(() => verify(receipt, { ...context, build: otherBuild }, files), /Stale build/);
   files.delete("manifest.json");
   const scratch = join(dir, "unexpected");
   const text = (key: string) => Buffer.from(files.get(key)!).toString();
@@ -47,6 +49,32 @@ async function controls(dir: string, name: Recipe, receipt: Receipt) {
   const plot = name + "-F_Cu.gtl";
   await reject(plot, text(plot).replace("rev?*%", "rev?*%%LMX*%"), /CAM mismatch/);
   await reject(plot, text(plot).replace("0.320000", "0.310000"), /CAM mismatch/);
+  // Keep the base release and vary only the build. Exercise both producer
+  // annotations separately, even for an empty drill file.
+  const drill = name + ".drl", job = name + "-job.gbrjob";
+  const metadata = JSON.parse(text(job));
+  metadata.Header.GenerationSoftware.Version = otherBuild;
+  await reject(job, JSON.stringify(metadata), /CAM mismatch in job/);
+  for (const [key, prefix] of [
+    [plot, "KiCad,Pcbnew,"], [plot, "PCBNEW "],
+    [drill, "DRILL file KiCad "], [drill, "Kicad,Pcbnew,"],
+  ] as const) {
+    await reject(key, text(key).replace(prefix + context.build, prefix + otherBuild), /CAM mismatch/);
+  }
+  for (const [key, output, from, to, reason] of [
+    ["logic.net", "logic.net", "Eeschema " + context.build, "Eeschema " + otherBuild, /Netlist producer mismatch/],
+    ["sheet.svg", "svg/" + name + ".svg", "Eeschema-SVG ", "Eeschema-SVG " + otherBuild, /SVG producer mismatch/],
+  ] as const) {
+    const bytes = Buffer.from(text(key).replace(from, to));
+    const checks = structuredClone(native.checks);
+    const generated = checks.find((item: { name: string }) => item.name === output).generated;
+    assert.notEqual(generated.outputHash, sha(bytes));
+    generated.outputHash = sha(bytes);
+    const changed = new Map(files).set(key, bytes)
+      .set("native.json", Buffer.from(JSON.stringify({ ...native, checks })));
+    await assert.rejects(writePackage(scratch, context, evidence, changed), reason);
+    count++;
+  }
   if (context.mode === "economic") {
     await reject("bom.csv", text("bom.csv").replace("Comment", "Quantity"), /Assembly header/);
     await reject("cpl.csv", text("cpl.csv").replace("Mid X,Mid Y", "Mid Y,Mid X"), /Assembly header/);
