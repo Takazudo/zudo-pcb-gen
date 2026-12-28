@@ -1,5 +1,5 @@
 import { checkNavigation } from "../schematic-layout/navigation.ts";
-import { backplane } from "../schematic-layout/examples.ts";
+import { backplane, compile } from "../schematic-layout/examples.ts";
 import { example as generatedExample } from "../board-generator/examples.ts";
 import { generateBoard } from "../board-generator/index.ts";
 import { checkScene } from "../scene/viewer.ts";
@@ -171,6 +171,7 @@ async function verifyRoute(surface:string, offline:boolean) {
       assert.equal(await loc("#details h3").textContent(),"Q".repeat(150));
       assert.match(await transform(),/1.25/);
       if (width===821) await checkRefreshPage(page);
+      if (width===390 || width===1440) await checkProjectionLabels(page,shot);
       await page.close();
       assert.deepEqual(errors,[]);
     }
@@ -344,6 +345,36 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   await connected();
   await press("Escape");
   await closed(page.locator("#stage"));
+}
+
+async function checkProjectionLabels(page:Page, shot:(name:string)=>Promise<void>) {
+  for (const key of ["divider","parallel"] as const) {
+    const {files}=await compile(key);
+    await page.locator("#circuit-files").setInputFiles(files.map(({name,buffer})=>({
+      name,buffer:Buffer.from(buffer),mimeType:"application/octet-stream",
+    })));
+    await page.locator("#stage text[data-terminal]").first().waitFor();
+    await shot(key+"-projection");
+    assert.equal(await page.locator("#stage polyline").count(),key==="divider"?3:2);
+    const targets:[string,string][] = key==="divider" ? [["TP3.1","OUT"]] : [["C4.1","SIGNAL"],["C4.2","RETURN"]];
+    for (const [pin,net] of targets) {
+      // A guide should contribute no pixels inside the rendered label.
+      const label=page.locator("#stage text").filter({hasText:pin});
+      const clip=await label.boundingBox();
+      assert.ok(clip);
+      const visible=await page.screenshot({clip});
+      const hide=await page.addStyleTag({content:"#stage polyline { visibility:hidden }"});
+      const hidden=await page.screenshot({clip});
+      await hide.evaluate(el=>el.parentNode!.removeChild(el));
+      assert.ok(visible.equals(hidden),pin+" obscured by a guide");
+      const pad=await page.locator("#stage circle").filter({hasText:pin}).boundingBox();
+      assert.ok(pad);
+      await page.mouse.click(pad.x+pad.width/2,pad.y+pad.height/2,{button:"right"});
+      await page.getByRole("menuitem",{name:"Show on schematic"}).click();
+      assert.equal(await page.locator("#details h3").textContent(),net);
+      await page.getByRole("button",{name:"Board",exact:true}).click();
+    }
+  }
 }
 
 // Keep the page-continuity regression in ordinary CI. The expanded viewer
