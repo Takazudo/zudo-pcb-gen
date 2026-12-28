@@ -392,7 +392,22 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   await trigger.click();
   await d.getByText("Connected in model").waitFor();
   assert.equal(await button("Route from pad").count(),0);
-  assert.ok(await d.locator(":scope > .bar").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  const bar=d.locator(":scope > .bar");
+  assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  if (width===390) {
+    // Host font metrics vary across Linux distributions. Wider labels
+    // may wrap the toolbar but must leave every action reachable.
+    assert.ok(await bar.evaluate(el=>{
+      el.style.fontFamily="monospace";
+      try {
+        const box=el.getBoundingClientRect();
+        return el.scrollWidth<=el.clientWidth && [...el.querySelectorAll("button")].every(b=>{
+          const rect=b.getBoundingClientRect();
+          return rect.left>=box.left && rect.right<=box.right && rect.bottom<=box.bottom;
+        });
+      } finally { el.style.removeProperty("font-family"); }
+    }));
+  }
   await button("Route RC").click();
   await panel.waitFor();
   assert.ok(await focused());

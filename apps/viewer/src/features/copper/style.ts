@@ -7,6 +7,7 @@ dialog.copper {
 .copper .bar { display:flex;gap:var(--gap);align-items:center;padding:.5rem var(--inset);
   background:var(--panel);overflow:auto;white-space:nowrap }
 .copper .bar > * { flex:none }
+.copper > .bar { flex-wrap:wrap }
 .copper strong,.copper .ok { color:var(--accent) }
 .copper .warn { color:#ffbc87 }
 .copper .layout { display:grid;grid-template-columns:minmax(11rem,16%) minmax(0,1fr) minmax(15rem,21%);min-height:0 }
@@ -50,7 +51,7 @@ dialog.copper {
 .copper .substrate text.active { fill:#f1f5fc;font-weight:600 }
 @media (max-width:500px) {
   .copper > .bar strong { display:none }
-  dialog.copper > .bar button { padding-inline:.375rem }
+  dialog.copper > .bar button { padding-inline:.25rem;font-size:.8125rem }
 }
 @media (max-width:820px) {
   .copper .layout { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(0,30dvh) }
