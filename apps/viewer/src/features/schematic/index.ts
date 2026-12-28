@@ -1,0 +1,177 @@
+import type { ObjectId } from "../../../../../packages/contracts/index.ts";
+import type { Net } from "../../../../../packages/ui/project.ts";
+import { bundles, layout, type CircuitSheet, type Signal } from "../../../../../packages/schematic-layout/index.ts";
+
+function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,string|number>, text = "") {
+  const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,String(value));
+  if (text) el.textContent = text;
+  return el;
+}
+
+function page(width:number,height:number) {
+  const sheet = svg("svg",{viewBox:"0 0 "+width+" "+height, "aria-label":"Schematic"});
+  // A rectangular focus outline around a branched wire resembles a second
+  // conductor. Mark its terminal circles instead.
+  sheet.append(svg("style",{},`
+    [data-circuit-net]:focus-visible { outline:none }
+    [data-circuit-net]:focus-visible [data-contact] circle:first-of-type {
+      stroke:white; stroke-width:2px; r:6px;
+    }
+    [data-circuit-net]:active { opacity:.8 }
+  `));
+  return sheet;
+}
+
+// Text is always inert, with a bounded advance even for fallback fonts.
+// Keep full labels in the title and accessible name.
+function label(x:number,y:number,value:string,width:number,size=15,anchor="start",color="#eef6f7") {
+  const limit = Math.floor(width/(size*.62));
+  const chars = Array.from(value);
+  const text = chars.length <= limit ? value : chars.slice(0,limit-4).join("")+"…"+chars.slice(-3).join("");
+  const el = svg("text",{x,y,"text-anchor":anchor,"aria-label":value,
+    textLength:Math.min(width,Array.from(text).length*size*.61),lengthAdjust:"spacingAndGlyphs"},text);
+  el.style.fontSize = size+"px";
+  el.style.fill = color;
+  el.append(svg("title",{},value));
+  return el;
+}
+
+function target(net: Signal, selected?: ObjectId) {
+  const group = svg("g",{"data-net":net.id,"aria-label":net.name,
+    "aria-pressed":String(net.id === selected),role:"button",tabindex:0});
+  group.style.setProperty("--layer","var(--accent, #77e2c4)");
+  group.append(svg("title",{},net.name));
+  return group;
+}
+
+function stroke(d:string,width=2,color="currentColor") {
+  return svg("path",{d,fill:"none",stroke:color,"stroke-width":width,"stroke-linejoin":"round"});
+}
+
+// Drawing v1 carries pin labels, no symbol identities. Never guess electrical
+// equivalence from punctuation in a label. Wrap at four ports per line.
+export function renderDrawing(nets: readonly Net[], selected: ObjectId | undefined, isolated: boolean) {
+  const result = page(640,400);
+  let y = 18;
+  // Keep the entire selected net visible even at the 128 × 64 input limit.
+  // Use the shell's normal selection action to turn pages. No extra UI state
+  // can outlive a refresh, or desynchronise the inspector and the drawing.
+  const pages: Net[][] = [[]];
+  let linesUsed = 0;
+  for (const {members} of bundles(nets)) for (const net of members) {
+    if (isolated && selected && selected !== net.id) continue;
+    const lines = Math.ceil(net.pins.length/4);
+    if (linesUsed+lines>16) { pages.push([]); linesUsed=0; }
+    pages.at(-1)!.push(net);
+    linesUsed += lines;
+  }
+  const index = Math.max(0,pages.findIndex(list => list.some(net => net.id===selected)));
+  if (pages.length>1) {
+    const link = (net:Net,x:number,text:string) => {
+      const button = target(net);
+      button.setAttribute("aria-label",text+" · select "+net.name);
+      button.append(svg("rect",{x,y,width:168,height:40,rx:5,fill:"var(--panel)",stroke:"var(--line)"}),
+        label(x+84,y+26,text,150,16,"middle","currentColor"));
+      result.append(button);
+    };
+    if (index>0) link(pages[index-1]!.at(-1)!,24,"‹ Previous net");
+    if (index+1<pages.length) link(pages[index+1]![0]!,448,"Next net ›");
+    result.append(label(320,y+26,"Sheet "+(index+1)+" / "+pages.length,208,16,"middle"));
+    y += 54;
+  }
+  for (const {bus,members} of bundles(pages[index]!)) {
+    const top = y;
+    if (bus) {
+      result.append(label(30,y+14,bus+"  ·  "+members.length+" signals",520,14,"start","var(--muted)"));
+      y += 24;
+    }
+    for (const net of members) {
+      const group = target(net,selected);
+      group.setAttribute("data-layer",net.layer);
+      group.style.removeProperty("--layer");
+      const lines = Math.ceil(net.pins.length/4);
+      const height = lines*56;
+      const rail = 192;
+      if (net.id === selected) group.append(svg("rect",{x:26,y,width:596,height,rx:6,fill:"#293239"}));
+      group.append(label(32,y+36,net.name,155,net.name.length>15?13:16,"start","currentColor"));
+      if (lines > 1) group.append(stroke("M"+rail+" "+(y+31)+"v"+(56*(lines-1)),2.5));
+      for (let line=0;line<lines;line++) {
+        const row = net.pins.slice(line*4,line*4+4);
+        const cy = y+31+line*56;
+        const start = row.length === 1 ? 252 : 248;
+        const end = row.length === 1 ? start : 558;
+        const wire = "M"+(lines===1 ? start : rail)+" "+cy+"H"+end;
+        group.append(stroke(wire,16,"transparent"),stroke(wire,2.5));
+        if (line>0 && line<lines-1) group.append(svg("circle",{cx:rail,cy,r:4,fill:"currentColor"}));
+        row.forEach((pin,i) => {
+          const cx = start + i*(end-start)/Math.max(1,row.length-1);
+          const port = svg("g",{"data-port":line*4+i});
+          port.append(svg("title",{},pin.label),svg("circle",{cx,cy,r:6,stroke:"currentColor",
+            "stroke-width":2.5,fill:"#101924"}),label(cx,cy-12,pin.label,98,pin.label.length>11?13:14,"middle"));
+          group.append(port);
+        });
+      }
+      result.append(group);
+      y += height+4;
+    }
+    if (bus) {
+      result.append(stroke("M22 "+(top+6)+"h-8V"+(y-8)+"h8",3,"var(--muted)"));
+      y += 8;
+    }
+  }
+  result.setAttribute("viewBox","0 0 640 "+Math.max(180,y+14));
+  return result;
+}
+
+// Structured designs keep each symbol intact, even in a single-net view.
+// Disabled terminals stay visible, with no conductor on the hidden side.
+export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false) {
+  const plan = layout(sheet,isolated ? selected : undefined);
+  const result = page(plan.width,plan.height);
+  const ink = "var(--muted, #a5b6c7)";
+  for (const {part,rows,top,height} of plan.placements) {
+    const body = svg("g",{"data-symbol":part.id});
+    const y = rows[0]!.y;
+    const center = top+height/2;
+    body.append(svg("rect",{x:12,y:top,width:166,height,rx:5,fill:"var(--panel, #19232e)",stroke:"var(--line)"}),
+      label(22,center-3,part.ref,108,15),label(22,center+14,part.value,108,13,"start",ink));
+    if (part.kind === "resistor" || part.kind === "capacitor") {
+      const path = part.kind === "resistor"
+        ? "v9h-6v20h12v-20h-6m0 20v9" : "v16h-10h20m0 6h-20h10v16";
+      body.append(stroke("M178 "+y+"H144"+path+"H178",2,ink));
+    } else if (part.kind === "testpoint") {
+      body.append(stroke("M178 "+y+"H151",2,ink),svg("circle",{cx:144,cy:y,r:6,fill:"none",stroke:ink,"stroke-width":2}));
+    }
+    for (const row of rows) {
+      body.append(label(168,row.y-5,row.pin.number,32,11,"end",ink));
+      if (isolated && selected && selected !== row.pin.net)
+        body.append(svg("circle",{cx:178,cy:row.y,r:3,fill:ink}));
+    }
+    result.append(body);
+  }
+  for (const {name,left,right,top} of plan.buses) {
+    const bracket = stroke("M"+left+" "+top+"v-5H"+right+"v5",3,ink);
+    bracket.append(svg("title",{},name));
+    result.append(bracket);
+  }
+  // Paint from inner to outer columns. A dark clearance under each tap
+  // interrupts unrelated trunks at crossings. Only real branches get dots.
+  for (const {signal,taps,x,from,to} of plan.wires.toSorted((a,b) => a.x-b.x)) {
+    const group = target(signal,selected);
+    group.setAttribute("data-circuit-net","");
+    if (from !== to) group.append(stroke("M"+x+" "+from+"V"+to,signal.id === selected ? 3 : 2));
+    for (const {pin,y} of taps) {
+      const port = svg("g",{"data-contact":pin.id});
+      const wire = "M178 "+y+"H"+x;
+      port.append(stroke("M184 "+y+"H"+(x-6),9,"#101924"),
+        stroke(wire,signal.id === selected ? 3 : 2),
+        svg("circle",{cx:178,cy:y,r:4,fill:"currentColor"}),
+        label(194,y-6,signal.name,156,14,"start","currentColor"));
+      if (y>from && y<to) port.append(svg("circle",{cx:x,cy:y,r:4,fill:"currentColor"}));
+      group.append(port);
+    }
+    result.append(group);
+  }
+  return result;
+}
