@@ -14,8 +14,8 @@ function page(width:number,height:number) {
   // A rectangular focus outline around a branched wire resembles a second
   // conductor. Mark its terminal circles instead.
   sheet.append(svg("style",{},`
-    [data-circuit-net]:focus-visible { outline:none }
-    [data-circuit-net]:focus-visible [data-contact] circle:first-of-type {
+    [data-circuit-net]:focus { outline:none }
+    [data-circuit-net]:focus [data-contact] circle:first-of-type {
       stroke:white; stroke-width:2px; r:6px;
     }
     [data-circuit-net]:active { opacity:.8 }

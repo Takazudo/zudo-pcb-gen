@@ -199,6 +199,10 @@ async function verify(width,offline) {
     assert.equal(await net.getAttribute("aria-pressed"),"true");
     assert.equal(await loc("#stage [data-symbol]").count(),samples[key].sheet.parts.length);
     assert.equal(await overlaps(),0);
+    await net.focus();
+    const focus = await net.evaluate(el => [getComputedStyle(el).outlineStyle,
+      getComputedStyle(el.querySelector("[data-contact] circle")).stroke]);
+    assert.deepEqual(focus,["none","rgb(255, 255, 255)"]);
     await shot(key);
     const other = loc('#stage g[data-net][aria-pressed="false"]').first();
     const id = await other.getAttribute("data-net");
@@ -211,6 +215,7 @@ async function verify(width,offline) {
   }
   await page.close();
   assert.deepEqual(errors,[]);
+  console.log("PASS",width,route);
 }
 try {
   for (const offline of [false,true]) for (const width of [390,819,820,821,822,1440]) await verify(width,offline);
