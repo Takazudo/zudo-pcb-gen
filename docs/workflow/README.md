@@ -32,9 +32,12 @@ Use the printed **Local output** directory with
 `python3 -m http.server 3001 --bind 127.0.0.1 --directory PATH`.
 Visit `http://localhost:3001/docs/project/` and `/docs/verification/`.
 For source changes edit these Markdown files and rebuild in a new host.
-The host, lockfile, generated examples and tools are disposable. Retain
-the host lockfile with evidence for exact dependency replay. Fresh installs
-resolve transitive ranges and may change over time.
+The [dependency record](dependencies.md) preserves the host lockfile.
+The build checks its SHA-256, writes it into the fresh host and runs
+`pnpm install --frozen-lockfile --strict-peer-dependencies`. A mismatch
+stops the build. Keep the record in Git. The temporary host, examples and
+tools are disposable. The lock fixes dependency resolution, while platform
+binaries and generated site metadata can still differ.
 
 The catalog intentionally has zero records. Expect skipped CAD, placement
 and empty-record checks. The scaffold can warn that some agent reference

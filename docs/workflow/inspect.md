@@ -29,7 +29,9 @@ The canvas approximates outer surfaces and straight outlines. It cannot
 verify collisions. If drawing is unavailable, use the copper inspector
 and diagnostics instead.
 
-Use **1** and **2** for the separate JSON drawing and logical pin strip.
-Search **TP3** in the demo and press Enter to select across these views.
+Press **1** for the demo board. Press **/**, type **TP3** and press
+**Enter** to select **PULSE**. Press **Escape** once to clear the search
+and return focus to the drawing. Now press **2** for the logical pin strip.
+**PULSE** stays selected. Without Escape, the search field reads **TP32**.
 Matching names across the drawing, Copper and 3D do not establish shared
 identity. Reopen the intended file in each PCB view.

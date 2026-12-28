@@ -19,7 +19,7 @@ The root npm build tests a different host.
 Press **C**, choose **Open PCB** and select `divider/divider.kicad_pcb`
 from the output. Find **/OUT**. Follow the copper exercise under Research,
 then compare the five rows under Verification. For the source change
-exercise, open How we work under Project.
+exercise, open **Give an agent a bounded change** under Project.
 
 These fixtures teach inspection. The resistor and capacitor names describe
 logical examples. There are no selected commercial parts in the catalog.

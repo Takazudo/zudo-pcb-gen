@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,14 @@ execFileSync("create-zudo-circuit-doc", [host, "--yes", "--no-install", "--no-gi
   "--agent", "none", "--runtime-spec", "0.5.0", "--title", "PCB Gen field guide"],
   { stdio: "inherit" });
 execFileSync("git", ["init", "--quiet"], { cwd: host });
-run("install", "--strict-peer-dependencies");
+assert.equal(execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim(), "11.5.2");
+const record = readFileSync(new URL("dependencies.md", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const lock = record.match(/^```yaml\n([\s\S]+?\n)```$/m)?.[1];
+assert.ok(lock, "Missing guide dependency record");
+assert.equal(createHash("sha256").update(lock).digest("hex"),
+  "8accf74d9c5666127b13136b722e804550705da6a2b56c508b09c30bf59e8bb8");
+writeFileSync(join(host, "pnpm-lock.yaml"), lock, { flag: "wx" });
+run("install", "--frozen-lockfile", "--strict-peer-dependencies");
 run("circuit:check");
 
 // Write only project-owned narrative pages in this new scaffold. Leave
