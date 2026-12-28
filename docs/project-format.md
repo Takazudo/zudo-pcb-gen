@@ -1,0 +1,218 @@
+# Product projects and portable views v1
+
+A product composes named instances of [Circuit v1](../packages/circuit/README.md).
+Schematics display that composition. Each board design has one independently
+generated PCB. Assembly occurrences refer to designs and can have individual
+locations. Opening a project never writes files.
+
+## Try the public entry point
+
+Run from the repository root with Node 24.22.3. Both recipes use the existing
+synthetic divider and return fresh bytes.
+
+```sh
+node --input-type=module <<'JS'
+import { divider, twoBoard } from "./packages/project/examples.ts"
+import { readProject, compileProject, toView, readView } from "./packages/project/index.ts"
+for (const recipe of [divider, twoBoard]) {
+  const { manifestBytes, resources } = recipe()
+  const project = await readProject(manifestBytes, resources)
+  const snapshot = await compileProject(project)
+  const view = readView(JSON.stringify(toView(snapshot)))
+  for (const board of view.boards) {
+    for (const net of board.nets) {
+      const label = view.nets.find(n => n.id === net.id).name
+      console.log(board.id, label, net.groups.length)
+    }
+  }
+}
+JS
+```
+
+The [entry point](../packages/project/index.ts) is pure and browser-compatible.
+Only [the example adapter](../packages/project/examples.ts) needs Node.
+Pass UTF-8 manifest bytes and a host-authorized `ReadonlyMap<string, Uint8Array>`.
+Keys are exact virtual names. The reader never enumerates other files or
+resolves paths, symlinks, URLs, libraries or models. The host must enforce
+authorization and containment before reading. Legacy circuit, Layout and
+manual viewer inputs remain independently usable.
+
+The optional third argument is a [Request](../packages/contracts/index.ts)
+for the product. The deterministic default is epoch 0, sequence 0. Interactive
+hosts mint a fresh epoch on open, increment sequence before each invalidation
+and check the whole request after both success and failure. Inputs are copied
+before the first await. Revision covers exact manifest bytes (including settings),
+all declared circuit and board resources, and the optional assembly. Extra
+entries in the map have no effect. Hashes neither authenticate data nor prove
+that external files are current.
+
+`readProject` checks resource declarations and author circuits. `compileProject`
+resolves references, projections, geometry and evidence into one ProjectSnapshot.
+A failure rejects with a ProjectError carrying a diagnostic and the relevant
+logical origin where available. A missing resource points to its declaration.
+Keep the last valid snapshot visibly stale only within the same open project.
+
+## zpg.json
+
+```json
+{
+  "version": 1,
+  "product": "divider",
+  "circuits": [{ "id": "divider", "file": "circuits/divider.json" }],
+  "blocks": [{ "id": "stage", "circuit": "divider", "board": "front" }],
+  "sheets": [{ "id": "input", "title": "Input stage", "parts": ["stage:input", "stage:upper"] }],
+  "boards": [{ "id": "front", "file": "boards/front/board.json" }]
+}
+```
+
+JSON records are closed. Use unique keys, plain integer tokens for counts,
+versions and rotations, and exact decimal mm **strings** for lengths. Each
+input is at most 256 KiB. IDs start with a lowercase ASCII letter, followed by
+lowercase letters, digits or hyphens. Product, circuit, link and port IDs are
+at most 32 characters. Block, board, sheet and occurrence IDs have a 20
+character limit. Keep immutable IDs when changing labels, references or paths.
+
+- Declare 1–32 unique circuit resources under `circuits/<stem>.json`. Each
+  declaration ID matches its Circuit v1 `project`. The stem may change freely.
+  The Circuit version is the string `"1"`. Blocks reference definitions only.
+- Declare 1–32 blocks and up to 256 component occurrences overall.
+  Optional `refs` maps local component IDs to display references such as
+  `{"upper":"R17"}`. Optional `board` is the default design. Optional
+  `assignments` overrides it per component, for example
+  `{"lower":"core","tap":null}`. Omitting a default leaves unspecified
+  components unassigned. Those parts remain on sheets and lack physical probes.
+  Blocks with unassigned work also get a logical compilation.
+- Provide 0–64 sheets. Each selects 1–256 distinct `block:component` occurrences.
+  An optional short ASCII title supplies display text. Presentation order follows
+  the sheet list and seeds automatic layout. A sheet can span boards and parts
+  can appear on multiple sheets. One automatic sheet includes any remaining
+  occurrences. An empty list requests automatic presentation throughout.
+  No wire or net declarations belong to a sheet.
+- Declare 0–16 designs. Each file must be `boards/<design>/board.json`.
+  It is a [Layout v1](../packages/board-generator/layout.ts) in JSON, with
+  numeric version 1, rectangular outline, two-layer stackup, placements,
+  segments and vias inline. `component` accepts `block:component` and `net`
+  accepts `block:net`. A bare source ID such as `upper` or `middle` is valid
+  only when unique on this board. Every assigned part needs one placement.
+  Each trace or via must use a local net. No autorouting or board inference.
+- Optional `settings.models` supplies up to 256 illustrative front-side box
+  envelopes. Each entry has exactly `part` (for example `stage:upper`),
+  `library` (for example `ZudoSynthetic:R_Wide`) and `size` (for example
+  `["4","2","0.9"]`, positive local XYZ dimensions up to 100 mm).
+  Center XY at the component anchor, rotate by its angle, and place the bottom
+  on the front surface. Missing or mismatched envelopes use placeholders.
+  The board distinguishes missing, partial and full envelope coverage. No CAD
+  assets are fetched.
+
+### Electrical identity
+
+Parts use `block:component`, pins include the source symbol and pin IDs and
+pads include the design, part, source footprint and number. All identities
+are scoped to the product. Avoid colliding with typed IDs like `sheet:input`.
+Never match by label, display ref, native UUID, list order or coordinates.
+
+Each design gets a validated Circuit v1 projection. The local spelling of
+`block:item` is `b<block-length>-<block>-<item>` so hyphens are reversible.
+Longer than 32 characters fails. Shared identical library members use one
+definition. Explicitly joined local nets keep every source alias and the
+strictest maxPins bound. The lexically first alias supplies the projection ID
+and display name. Duplicate labels on a design use distinct temporary Circuit
+names in sorted order, skipping authored names. `board.names` carries this
+translation. Circuit limits still apply, including 32 components and 32 nets,
+2–64 terminals per projected net and unique references per board. Incomplete
+logical projections fail. Missing physical contact on a valid projection
+remains inspectable. There are at most 1024 routes and 8192 contact edges
+per design.
+
+### Ports and assembly
+
+Declare optional `ports` on each block. Each names an actual local testpoint,
+its pin ID and its source net. The two-board recipe declares the following
+port on both the front and core blocks.
+
+```json
+{ "id": "out", "component": "tap", "pin": "tip", "net": "middle" }
+```
+
+Optional manifest `links` declare intended connections between these ports.
+For example, one entry is
+`{"id":"out","from":"front:out","to":"core:out"}`.
+Only assigned synthetic TestPad terminals are supported. Use one distinct
+terminal per port and one link per endpoint, up to 32 ports per block and
+128 links. Cycles and redundant bindings fail. A same-design link joins local
+intent without supplying copper. Splitting a source net between designs
+requires explicit boundary links. Independent blocks with equal labels stay
+separate. No connector model or arbitrary hierarchy is inferred.
+
+Optional manifest `"assembly":"assembly.json"` references the actual
+occurrences and physical pin pairs. The following example assumes both ports
+and the intended link above.
+
+```json
+{
+  "version": 1,
+  "instances": [
+    { "id": "base", "design": "core",
+      "transform": { "origin": ["123","78","0"], "translation": ["0","0","0"] } },
+    { "id": "panel", "design": "front",
+      "transform": { "origin": ["123","78","0"], "translation": ["0","0","13.6"],
+                     "rotation": [[0,-1,0],[1,0,0],[0,0,1]] } }
+  ],
+  "pairs": [{ "from": "panel:front:out", "to": "base:core:out" }]
+}
+```
+
+Use 1–64 occurrences and 0–256 pairs. Each endpoint is
+`occurrence:block:port`. A repeated design gets a new occurrence ID and
+reuses the same local representation. Keep that occurrence ID with any
+selection. A missing pair or assembly leaves the intended link missing.
+Wrong, shared and correct peers report crossed, ambiguous and paired
+respectively. Each participating occurrence needs exactly one peer for
+each intended cross-board port. Unresolvable IDs, duplicate pairs and
+same-design assembly pairs fail. Pairs never change local pad groups.
+
+Omit `transform` for an unplaced instance (`null` in the view). Otherwise
+supply both triples in decimal mm. Rotation defaults to identity. Rows of
+the matrix are orthogonal signed coordinate axes, determinant +1. In board
+coordinates X is right, Y down, rear Z is zero and positive Z points toward
+the front. `worldPoint(transform, localNm)` computes
+`rotation × (localNm − originNm) + translationNm` with wide intermediates
+and checked signed safe integer nm. Divide by 1,000,000 once for scene mm.
+Two 1.6 mm boards at these datums have 12 mm between facing substrate
+surfaces. This establishes no clearance or mechanical fit.
+
+## Portable ViewV1
+
+`snapshot.data.boards` preserves each private projection, generation, original
+receipt, pairing, inspection and scene. Use the projected circuit bytes and
+layout with the generator's receipt and divergence checks for any separate
+incremental workflow. Never substitute a product revision for a board receipt.
+New projects generate each design once and check matching pins, values and
+library members against the same PCB. The contact graph uses the connectivity
+package's predicate and is compared with the inspector's pad groups.
+
+Use `toView(snapshot)` for JSON. `readView` accepts data, text or UTF-8,
+rebuilds sheets, link states, graph, groups, diagnostics, object ownership
+and reverse mappings, and rejects conflicting derived data. It returns a
+frozen JSON value. Text and byte inputs are limited to 32 Mi units and JSON
+depth to 24. Treat labels as text. This is a structural consistency check,
+not authentication or external verification.
+
+- `parts[].pins` associates each stable pin with its scoped source and local
+  net. `nets[].sources` lists aliases. `objects` indexes by ID and owner.
+  `reverse` lists sheet memberships and pin-to-pad arrays. Pads point back
+  to pins. Follow a route's net or adjacent objects through `boards[].graph`.
+- Board `start`, `end`, `thickness`, copper primitives and model dimensions
+  use nm. Angles are clockwise microdegrees. Pads are front-side SMD, tracks
+  are layer-specific and vias span both layers. `boards[].nets[].groups`
+  includes only islands with pads. Sheet placement and wire coordinates are
+  display units from schematic-layout.
+- Diagnostics distinguish captured revision, component correspondence,
+  disconnection, missing models, assembly faults, unassigned work and
+  external checks not run. A drawing alone gives no physical evidence.
+  No general KiCad, hardware or manufacturing qualification follows.
+
+Run `node --test packages/project/*.test.ts` and
+`node --test tests/qualification.test.mjs`. Moving `upper` from Y 71 to 74
+without changing traces changes IN/OUT/GND pad groups from 1/1/1 to 2/2/1.
+Removing only via `up` from the original gives 1/2/1.

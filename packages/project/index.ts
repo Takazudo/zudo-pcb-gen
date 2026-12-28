@@ -1,0 +1,61 @@
+/**
+ * Pure project entry point. See docs/project-format.md and the standalone
+ * Node recipes divider() and twoBoard() in examples.ts. No host IO here.
+ */
+import { projectId, request, type Snapshot } from "../contracts/index.ts";
+import { compileCircuit } from "../compiler/index.ts";
+import { generateBoard } from "../board-generator/index.ts";
+import { accept, at, encode, freeze, lookup } from "./check.ts";
+import { compose, projectBoard } from "./compose.ts";
+import { physical } from "./physical.ts";
+import type { Project } from "./read.ts";
+import { derive, presentation } from "./view.ts";
+export { readProject, type Project } from "./read.ts";
+export { ProjectError } from "./check.ts";
+export { worldPoint, type Transform, type Assembly, type Vector } from "./assembly.ts";
+export type { ViewV1 } from "./view.ts";
+export { readView } from "./validate.ts";
+
+async function build(project: Project) {
+  const { revision, origins, links, assembly } = project;
+  const local = (id: string) => request(projectId(id), revision.epoch, revision.sequence);
+  const logical = compose(project);
+  const boards = [];
+  for (const board of project.boards) {
+    boards.push(await at(board.source, async () => {
+      const projection = projectBoard(project, logical, board);
+      const result = await generateBoard(local(board.id), projection.circuit, projection.layout);
+      const generation = accept(result).data;
+      const evidence = await physical(project, board.id, generation, projection.reverse, logical.parts);
+      return { id: board.id, projection, generation, ...evidence };
+    }));
+  }
+  const unassigned = [];
+  for (const block of project.blocks) {
+    if (!logical.parts.some(p => !p.board && p.id.startsWith(block.id + ":"))) continue;
+    const { data, source } = lookup(project.circuits, block.circuit);
+    const { connections, ...circuit } = data;
+    const components = circuit.components.map(c => ({
+      ...c, ref: block.refs.find(r => r.id === c.id)?.value ?? c.ref,
+    }));
+    const result = await compileCircuit(local(data.project), encode({ ...circuit, components }));
+    unassigned.push({ block: block.id, compilation: await at(source, () => accept(result).data),
+      diagnostics: result.diagnostics });
+  }
+  const sheets = presentation(project.sheets, logical.parts);
+  const geometry = boards.map(b => b.geometry);
+  const view = await at(assembly ? origins.at(-1)! : origins[0]!, () =>
+    derive({ ...logical, sheets, boards: geometry, revision, links, assembly }));
+  return { boards, unassigned, view: freeze(view) };
+}
+
+export type ProjectSnapshot = Snapshot<Awaited<ReturnType<typeof build>>>;
+
+export async function compileProject(project: Project): Promise<ProjectSnapshot> {
+  const data = await at(project.origins[0]!, () => build(project));
+  return { contractVersion: 1, revision: project.revision, origins: project.origins, data };
+}
+
+export function toView(snapshot: ProjectSnapshot) {
+  return snapshot.data.view;
+}
