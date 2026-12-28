@@ -21,6 +21,9 @@ export function verifyAssets(files) {
 const config = new Set([
   ".gitignore", ".github/workflows/verify.yml", "README.md", "package.json",
   "package-lock.json", "tsconfig.json", "tests/host/zfb.config.json", "apps/viewer/zfb.config.json",
+  "apps/desktop/.gitignore", "apps/desktop/Cargo.lock", "apps/desktop/Cargo.toml",
+  "apps/desktop/Tauri.toml", "apps/desktop/build.rs",
+  "apps/desktop/src/lib.rs", "apps/desktop/src/main.rs",
 ]);
 
 const fixture = /^(packages\/[\w-]+|apps\/viewer)\/fixtures\/([\w-]+\.(?:json|kicad_pcb|kicad_sch|kicad_sym|kicad_mod|kicad_pro|xml))$/;
