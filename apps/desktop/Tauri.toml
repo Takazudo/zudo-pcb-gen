@@ -1,0 +1,25 @@
+productName = "Zudo PCB"
+version = "0.1.0"
+identifier = "dev.zudolab.pcb.experiment"
+
+[build]
+frontendDist = "dist"
+beforeBuildCommand = "node build.mjs"
+
+[app]
+withGlobalTauri = true
+
+[[app.windows]]
+label = "main"
+title = "Zudo PCB"
+width = 1200
+height = 800
+minWidth = 390
+dragDropEnabled = false
+
+[app.security]
+csp = "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'"
+
+[bundle]
+active = false
+icon = ["target/icon.png"]
