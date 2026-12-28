@@ -46,7 +46,10 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       <section class="editor" aria-label="Route copper" hidden></section>
       <section class="details" aria-label="Connectivity"></section>
     </div>
-    <div class="status" role="status"><span></span><small></small></div>
+    <div class="status" role="status">
+      <strong hidden>Inspection only · no generation receipt</strong>
+      <div class="report"><span></span><small></small></div>
+    </div>
     <div class="popup" role="menu" hidden></div>`;
   const get = <T extends HTMLElement = HTMLElement>(s:string) => dialog.querySelector<T>(s)!;
   const picker = get<HTMLInputElement>('input[type="file"]');
@@ -56,6 +59,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   const view = drawing(svg);
   const list = get(".nets .stack"), details = get(".details"), controls = get(".scene .bar");
   const status = get(".status span"), note = get(".status small"), message = get(".stage p");
+  const restriction = get(".status strong"), report = get(".status .report");
   const popup = get(".popup");
   let graph: Inspection | undefined, epoch = 0, selected = "", net = "", from = "", to = "", cut = "";
   let source: File | undefined;
@@ -284,7 +288,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     message.textContent = empty?"No supported copper":"Show a copper layer to inspect the board";
     note.textContent = [...(removed?["Simulated cut on "+removed.net+" · source unchanged"]:[]),
       ...graph.warnings,"Same-net geometry only"].join(" · ");
-    if (!generated) note.textContent+=" · Inspection only · no generation receipt";
+    if (!generated && !source) note.textContent+=" · "+restriction.textContent;
     if (edit) {
       note.textContent="P preview · V via · Ctrl/⌘ Z undo · Esc cancel"+(hidden.size?" · Hidden layers excluded from drawing":"");
       return;
@@ -392,7 +396,10 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     repaint();
     const ticket = request(projectId("copper"),++epoch,0);
     dismiss(false);
+    report.scrollTop = 0;
     if (!reloading) {
+      restriction.hidden = true;
+      report.removeAttribute("tabindex");
       source = file;
       graph = undefined;
       search.value = net = cut = selected = "";
@@ -457,6 +464,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         const first = next.nets.keys().next().value;
         if (first) choose(first);
         view.fit(next.items);
+      }
+      // Keep the restriction visible while a long filename and diagnostics scroll.
+      if (file) {
+        restriction.hidden = false;
+        report.tabIndex = 0;
       }
       status.textContent = notice+(file?.name??"Synth breakout · example")+" · "+graph.nets.size+" assigned nets";
       render();

@@ -575,7 +575,38 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   await shot("route-loading");
   await page.evaluate(()=>window.dispatchEvent(new Event("read-snapshot")));
   await d.getByText(/^synthetic-parallel/).waitFor();
-  assert.match(await d.locator(".status").innerText(),/Inspection only/);
+  const footer=d.locator(".status");
+  assert.match(await footer.innerText(),/Inspection only/);
+  const notice=footer.getByText("Inspection only · no generation receipt",{exact:true});
+  const visibleNotice=()=>notice.evaluate(el=>{
+    const area=el.closest(".status")!.getBoundingClientRect();
+    const range=document.createRange();
+    range.selectNodeContents(el);
+    const lines=[...range.getClientRects()];
+    return lines.length>0 && lines.every(r=>r.height>0 && r.width>0 &&
+      r.left>=Math.max(0,area.left) && r.right<=Math.min(innerWidth,area.right) &&
+      r.top>=Math.max(0,area.top) && r.bottom<=Math.min(innerHeight,area.bottom) &&
+      document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el);
+  });
+  assert.ok(await visibleNotice());
+  if (width===390) {
+    // The full filename and the final warning stay reachable without
+    // scrolling the import restriction out of view.
+    const report=footer.locator(".report");
+    await d.locator(".details button").last().focus();
+    await press("Tab");
+    assert.ok(await report.evaluate(e=>document.activeElement===e && e.scrollHeight>e.clientHeight));
+    await press("End");
+    await page.waitForFunction(()=>{
+      const e=document.querySelector(".copper .report")!;
+      return e.scrollTop+e.clientHeight>=e.scrollHeight-1;
+    });
+    assert.ok(await visibleNotice());
+    await shot("route-readonly-end");
+    await press("Home");
+    await page.waitForFunction(()=>document.querySelector(".copper .report")!.scrollTop===0);
+    assert.ok(await visibleNotice());
+  }
   await svg.focus();
   await press("r");
   assert.ok(await panel.isHidden());

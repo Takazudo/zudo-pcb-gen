@@ -38,8 +38,8 @@ console.log((await route(next, previous)).provenance);
 - Bind pointer and keyboard commands to the same explicit pad IDs and
   waypoint operations. A bend with `via: true` changes layers after arrival.
   Undo and redo affect bends only. A newer preview or edit aborts an older
-  request. Cancel on Escape or invalidation. There is no viewer binding or
-  commit operation in these packages.
+  request. Cancel on Escape or invalidation. The viewer owns in-memory
+  acceptance and retains the resulting generator receipt.
 - Automatic routing greedily joins disconnected pad groups with straight,
   single-bend and two-bend front-side paths. It checks eight offset steps
   in both directions, up to 64 joins and 1,024 attempts. No negotiated
@@ -63,23 +63,26 @@ console.log((await route(next, previous)).provenance);
 Run `node --test packages/router/*.test.ts` for the two synthetic examples,
 tamper and clearance controls, detour and gesture races.
 
-## Remaining viewer integration
+## Routing in the viewer
 
-The library is ready for a host adapter. Issue #9 still needs application
-commands in `apps/viewer/src/viewer.client.tsx` and drawing interaction in
-`apps/viewer/src/features/copper`. These paths are owned outside this
-package. Coordinate with the viewer owner before editing them. The current
-copper inspector can open an imported board without the trusted generation
-receipt, author bytes and layout required by this API. Keep that case
-read-only and explain why routing is unavailable.
+Open **Copper inspector → Route RC** on `/` or `/offline.html`. The
+[viewer adapter](../../apps/viewer/src/features/copper/routing.ts) generates
+the synthetic parallel RC example with two open nets. Each net has a single
+destination. Start from a pad with **Route from pad** or press **R** on the
+drawing. Click to add orthogonal bends or enter coordinates in millimetres.
+**V** toggles a through via at the next bend. Undo and redo apply to bends
+in the current gesture.
 
-For a reviewed generated snapshot, expose the active net, start and end
-pad, rule fields, through-via toggle and explicit preview in the inspector.
-Use the same commands for pointer, menu and keyboard actions. Draw proposed
-copper separately, indicate blockers and unfinished nets, and support undo,
-redo, Escape and focus restoration. Discard the gesture on refresh, check
-the request before showing any result and retain the original snapshot
-until explicit acceptance. Preserve the camera, layers and surviving
-selections. A write-back needs a separately authorized conflict-safe host
-operation. Verify both built routes at narrow and desktop widths with
-synthetic fixtures, browser interaction checks and separate visual review.
+Press **P** to preview the selected connection or use **Auto all** with no
+bends to propose paths for all open nets. Review blockers and remaining
+open nets before choosing **Accept in memory**. Escape dismisses the menu,
+then cancels the gesture, then closes the inspector. Closing the inspector
+or reopening **Route RC** discards the session.
+
+## Remaining work
+
+General project routing and persistent edits are pending. Imported PCBs
+remain inspection-only, even if their pads match the example. A PCB alone
+does not supply the trusted generator receipt, circuit bytes and layout.
+Saving future edits requires host support for revision conflicts, preservation
+of unrelated changes and recoverable writes.

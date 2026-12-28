@@ -35,7 +35,9 @@ dialog.copper {
 .copper ol { margin-bottom:0;padding-left:1.5rem;color:var(--muted) }
 .copper label { display:block;color:var(--muted) }
 .copper label select { color:#edf4fa }
-.copper .status { padding:.375rem var(--inset);overflow:auto;max-height:4.5rem;overflow-wrap:anywhere;background:#13202c }
+.copper .status { padding:.375rem var(--inset);overflow-wrap:anywhere;background:#13202c }
+.copper .status .report { overflow:auto;max-height:3.75rem }
+.copper .status strong:not([hidden]) + .report { line-height:1.25rem;max-height:2.5rem }
 .copper .status span { margin-right:var(--inset) }
 @media (hover:hover) { .copper [data-part]:hover { filter:brightness(1.4);opacity:1 } }
 .copper .editor .stack + .stack { border-top:1px solid var(--line);padding-top:var(--inset);margin-top:var(--inset) }
