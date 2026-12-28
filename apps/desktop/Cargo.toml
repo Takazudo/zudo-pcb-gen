@@ -1,0 +1,26 @@
+[package]
+name = "zudo-pcb-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd", "dep:png"]
+
+[[bin]]
+name = "zudo-pcb-desktop"
+required-features = ["desktop"]
+
+[dependencies]
+notify = "8"
+rustix = { version = "1", features = ["fs"] }
+tauri = { version = "=2.11.6", features = ["custom-protocol", "config-toml"], optional = true }
+rfd = { version = "0.17", default-features = false, features = ["gtk3"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+tauri-build = { version = "2", features = ["config-toml"], optional = true }
+png = { version = "0.18", optional = true }
