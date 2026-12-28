@@ -1,19 +1,15 @@
 // Node-only opt-in qualification. The only accepted inputs are the two
 // reviewed circuit fixtures, the recipes here and an authorized CLI path.
+import { release } from "node:os";
 import assert from "node:assert/strict";
 import { request, type Result } from "../contracts/index.ts";
 import { previewValue } from "../kicad/index.ts";
-import { inspectSynthetic } from "../kicad/native.ts";
+import { diagnostics, inspectSynthetic } from "../kicad/native.ts";
 import { sha256 } from "../circuit/index.ts";
 import { example } from "./examples.ts";
 import { generateBoard, updateBoard, type Generation } from "./index.ts";
 import { encode } from "./render.ts";
 
-const cli = process.argv[2];
-if (!cli || process.argv.length !== 3) throw Error("Pass --describe or an authorized absolute kicad-cli path.");
-const dry = cli === "--describe";
-const divider = example("divider");
-const parallel = example("parallel");
 const expected = {
   divider: ["R1.1 /IN", "R1.2 /OUT", "R2.1 /OUT", "R2.2 /GND", "TP1.1 /IN", "TP2.1 /GND", "TP3.1 /OUT"],
   parallel: ["C4.1 /SIGNAL", "C4.2 /RETURN", "R8.1 /RETURN", "R8.2 /SIGNAL"],
@@ -24,20 +20,8 @@ function get(result: Result<Generation>) {
   return result.snapshot.data;
 }
 
-let sequence = 0;
-async function inspect(label: string, data: Generation, boardBytes = encode(data.pcb.text)) {
-  const { compilation, pcb } = data;
-  const project = pcb.evidence.input.project;
-  const files = new Map(compilation.files.map(f => [f.name, encode(f.text)]));
-  files.set(pcb.name, boardBytes);
-  console.log(JSON.stringify({ label, project, generation: pcb.evidence, testBoard: await sha256(boardBytes),
-    files: compilation.files.map(f => [f.name, f.evidence.outputHash]) }));
-  if (dry) return;
-  const proof = await inspectSynthetic(cli!, request(project, 1, ++sequence), project, files);
-  console.log(JSON.stringify({ label, version: proof.version,
-    artifacts: proof.artifacts.map(({ name, generated, args, status }) => ({ name, generated, args, status })),
-    ignored: { erc: proof.erc.ignored, drc: proof.drc.ignored },
-    findings: proof.drc.findings.map(f => [f.code, f.section, f.items.map(i => i.uuid)]) }));
+function validate(label: string, data: Generation, proof: Awaited<ReturnType<typeof inspectSynthetic>>) {
+  const project = data.pcb.evidence.input.project;
   assert.deepEqual(proof.erc.findings, []);
   assert.deepEqual(proof.differences, { missing: [], extra: [] });
   const rows = proof.logic.terminals.map(t => `${t.ref}.${t.pin} ${t.net}`).sort();
@@ -60,22 +44,84 @@ async function inspect(label: string, data: Generation, boardBytes = encode(data
   }
 }
 
-const clean = get(await generateBoard(divider.ticket, divider.circuit, divider.layout));
-const rc = get(await generateBoard(parallel.ticket, parallel.circuit, parallel.layout));
-const pcb = encode(clean.pcb.text);
-const part = clean.board.footprints.find(f => f.ref === "R1")!;
-const via = clean.board.vias.find(v => v.centre.y === 81_000_000)!;
-const [start, end] = via.origin.span!;
-const cut = new Uint8Array([...pcb.slice(0, start), ...pcb.slice(end)]);
-const wrong = previewValue(pcb, part.uuid!, "33k");
-const author = JSON.parse(divider.circuit.toString());
-author.components.find((p: { id: string }) => p.id === "upper").value = "33k";
-const updated = get(await updateBoard(request(divider.ticket.project, 1, 1),
-  encode(JSON.stringify(author)), { ...divider, pcb, receipt: clean.receipt }));
-assert.deepEqual(encode(updated.pcb.text), wrong);
-await inspect("divider", clean);
-await inspect("parallel", rc);
-await inspect("incremental", updated);
-await inspect("missing-via", clean, cut);
-await inspect("wrong-value", clean, new Uint8Array(wrong));
-console.log(dry ? "Native checks NOT RUN" : "All five native checks completed");
+const labels = ["divider", "parallel", "incremental", "missing-via", "wrong-value"] as const;
+
+async function prepare(label: typeof labels[number]) {
+  const recipe = example(label === "parallel" ? "parallel" : "divider");
+  const clean = get(await generateBoard(recipe.ticket, recipe.circuit, recipe.layout));
+  const pcb = encode(clean.pcb.text);
+  if (label === "missing-via") {
+    const via = clean.board.vias.find(v => v.centre.y === 81_000_000)!;
+    const [start, end] = via.origin.span!;
+    return { data: clean, boardBytes: new Uint8Array([...pcb.slice(0, start), ...pcb.slice(end)]) };
+  }
+  if (label === "divider" || label === "parallel") return { data: clean, boardBytes: pcb };
+  const part = clean.board.footprints.find(f => f.ref === "R1")!;
+  const wrong = previewValue(pcb, part.uuid!, "33k");
+  if (label === "wrong-value") return { data: clean, boardBytes: new Uint8Array(wrong) };
+  const author = JSON.parse(recipe.circuit.toString());
+  author.components.find((p: { id: string }) => p.id === "upper").value = "33k";
+  const updated = get(await updateBoard(request(recipe.ticket.project, 1, 1),
+    encode(JSON.stringify(author)), { ...recipe, pcb, receipt: clean.receipt }));
+  assert.deepEqual(encode(updated.pcb.text), wrong);
+  return { data: updated, boardBytes: new Uint8Array(wrong) };
+}
+
+export async function runControls(cli: string, signal = new AbortController().signal,
+  emit: (record: object) => void = record => console.log(JSON.stringify(record))) {
+  const dry = cli === "--describe";
+  const os = { platform: process.platform, release: release(), arch: process.arch };
+  let passed = 0;
+  for (const [index, label] of labels.entries()) {
+    const trace = diagnostics();
+    const record = { label, os, trace };
+    let stage = "prepare";
+    try {
+      signal.throwIfAborted();
+      const { data, boardBytes } = await prepare(label);
+      const { compilation, pcb } = data;
+      const project = pcb.evidence.input.project;
+      const files = new Map(compilation.files.map(f => [f.name, encode(f.text)]));
+      files.set(pcb.name, boardBytes);
+      Object.assign(record, { project, generation: pcb.evidence, testBoard: await sha256(boardBytes),
+        files: compilation.files.map(f => [f.name, f.evidence.outputHash]) });
+      signal.throwIfAborted();
+      if (!dry) {
+        stage = "inspect";
+        const proof = await inspectSynthetic(cli, request(project, 1, index + 1), project, files, { signal, trace });
+        stage = "validate";
+        Object.assign(record, {
+          artifacts: proof.artifacts.map(({ name, generated, args, status }) => ({ name, generated, args, status })),
+          ignored: { erc: proof.erc.ignored, drc: proof.drc.ignored },
+          findings: proof.drc.findings.map(f => [f.code, f.section, f.items.map(i => i.uuid)]) });
+        validate(label, data, proof);
+        signal.throwIfAborted();
+      }
+    } catch {
+      emit({ ...record, stage, result: signal.aborted ? "cancelled" : "failed" });
+      if (signal.aborted) break;
+      continue;
+    }
+    passed++;
+    emit({ ...record, result: dry ? "NOT RUN" : "passed" });
+  }
+  const ok = passed === labels.length && !signal.aborted;
+  emit({ summary: !ok ? "Incomplete native checks" : dry ? "Native checks NOT RUN" : "All five native checks completed",
+    passed: dry ? 0 : passed, expected: labels.length, cancelled: signal.aborted });
+  return ok ? 0 : 1;
+}
+
+if (import.meta.main) {
+  const cli = process.argv[2];
+  if (!cli || process.argv.length !== 3) throw Error("Pass --describe or an authorized absolute kicad-cli path.");
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  try {
+    process.exitCode = await runControls(cli, controller.signal);
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
+}
