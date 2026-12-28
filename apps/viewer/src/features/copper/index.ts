@@ -288,7 +288,6 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     message.textContent = empty?"No supported copper":"Show a copper layer to inspect the board";
     note.textContent = [...(removed?["Simulated cut on "+removed.net+" · source unchanged"]:[]),
       ...graph.warnings,"Same-net geometry only"].join(" · ");
-    if (!generated && !source) note.textContent+=" · "+restriction.textContent;
     if (edit) {
       note.textContent="P preview · V via · Ctrl/⌘ Z undo · Esc cancel"+(hidden.size?" · Hidden layers excluded from drawing":"");
       return;
@@ -465,11 +464,9 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         if (first) choose(first);
         view.fit(next.items);
       }
-      // Keep the restriction visible while a long filename and diagnostics scroll.
-      if (file) {
-        restriction.hidden = false;
-        report.tabIndex = 0;
-      }
+      // Keep the restriction visible above diagnostics for imports and Synth breakout.
+      restriction.hidden = false;
+      report.tabIndex = 0;
       status.textContent = notice+(file?.name??"Synth breakout · example")+" · "+graph.nets.size+" assigned nets";
       render();
     } catch (e) {

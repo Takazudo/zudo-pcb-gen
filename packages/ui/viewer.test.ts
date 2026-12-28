@@ -389,8 +389,21 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   const tracks=svg.locator('[data-part="track"]');
   const menu=d.getByRole("menu");
   const focused=()=>svg.evaluate(e=>document.activeElement===e);
+  const footer=d.locator(".status");
+  const notice=footer.getByText("Inspection only · no generation receipt",{exact:true});
+  const visibleNotice=()=>notice.evaluate(el=>{
+    const area=el.closest(".status")!.getBoundingClientRect();
+    const range=document.createRange();
+    range.selectNodeContents(el);
+    const lines=[...range.getClientRects()];
+    return lines.length>0 && lines.every(r=>r.height>0 && r.width>0 &&
+      r.left>=Math.max(0,area.left) && r.right<=Math.min(innerWidth,area.right) &&
+      r.top>=Math.max(0,area.top) && r.bottom<=Math.min(innerHeight,area.bottom) &&
+      document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el);
+  });
   await trigger.click();
   await d.getByText("Connected in model").waitFor();
+  assert.ok(await visibleNotice());
   assert.equal(await button("Route from pad").count(),0);
   const bar=d.locator(":scope > .bar");
   assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
@@ -410,6 +423,7 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   }
   await button("Route RC").click();
   await panel.waitFor();
+  assert.ok(await notice.isHidden());
   assert.ok(await focused());
   assert.equal(await panel.locator("h3").innerText(),"R8.2 → C4.1");
   assert.equal(await tracks.count(),0);
@@ -575,19 +589,7 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   await shot("route-loading");
   await page.evaluate(()=>window.dispatchEvent(new Event("read-snapshot")));
   await d.getByText(/^synthetic-parallel/).waitFor();
-  const footer=d.locator(".status");
   assert.match(await footer.innerText(),/Inspection only/);
-  const notice=footer.getByText("Inspection only · no generation receipt",{exact:true});
-  const visibleNotice=()=>notice.evaluate(el=>{
-    const area=el.closest(".status")!.getBoundingClientRect();
-    const range=document.createRange();
-    range.selectNodeContents(el);
-    const lines=[...range.getClientRects()];
-    return lines.length>0 && lines.every(r=>r.height>0 && r.width>0 &&
-      r.left>=Math.max(0,area.left) && r.right<=Math.min(innerWidth,area.right) &&
-      r.top>=Math.max(0,area.top) && r.bottom<=Math.min(innerHeight,area.bottom) &&
-      document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el);
-  });
   assert.ok(await visibleNotice());
   if (width===390) {
     // The full filename and the final warning stay reachable without
