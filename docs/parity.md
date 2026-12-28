@@ -18,8 +18,8 @@ corresponding contract or test. No general KiCad equivalence is established.
 | [I · Field guide](workflow/README.md) | Two regenerated examples, source change, checked verification table and internal links | Empty component catalog. CAD and placement evidence remain absent. |
 | [J · Routing](../packages/router/README.md) | Additive library proposals, bounded rules and in-memory Route RC interaction | Imported boards are inspection-only. General project routing, persistent edits and save conflict handling remain open. |
 | [J · Artifact checks](../packages/fabrication/README.md) | Synthetic plot, drill, assembly and receipt checks. Historical native results are linked in K. | Limited dialect and profiles. Approval remains false. No qualified parts, vendor or fabrication acceptance. |
-| [T · Desktop](https://github.com/Takazudo/zudo-pcb-gen/pull/25) | Separate draft with Linux and mocked bridge evidence | Outside this checkout. Native packaged macOS acceptance remains open. |
-| [K · Integration](../tests/qualification.test.mjs) | Both routed examples re-imported across the schematic, copper, scene and preflight boundaries | Exact review and integration tracked in #6. Fresh native, desktop, hardware and vendor gates remain separate. |
+| [T · Desktop](qualification.md#desktop-experiment) | A signed macOS debug build at `370552a` passed folder selection, stale recovery, rapid saves and project switching for one read-only `drawing.json`. | No native rerun with the later viewer change. Packaged Linux UI, release signing and notarization remain unverified. |
+| [K · Integration](../tests/qualification.test.mjs) | Both routed examples re-imported across schematic, copper, scene and preflight checks. [Foundation at `0f3f55c`](https://github.com/Takazudo/zudo-pcb-gen/actions/runs/52232949546) passed 156/156. | Root CI exercises the browser builds. Desktop and native KiCad results apply only to their recorded revisions. Hardware and vendor acceptance remain open. |
 
 ## Native reference protocol
 
