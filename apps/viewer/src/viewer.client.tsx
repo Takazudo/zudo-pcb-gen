@@ -150,7 +150,8 @@ function draw() {
   const sheet = svg("svg", { viewBox: "0 0 720 480", "aria-label": view });
   const frame = svg("g", { transform: "translate(40 40)" });
   sheet.append(frame);
-  frame.append(svg("rect", { width:640, height:400, rx:20, fill:"#103936", stroke:"#508880", "stroke-width":2 }));
+  const boardFill = "#103936";
+  frame.append(svg("rect", { width:640, height:400, rx:20, fill:boardFill, stroke:"#508880", "stroke-width":2 }));
   if (!circuit) for (const x of [30,610]) for (const y of [30,370])
     frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
   const dense = circuit && circuit.sheet.parts.length>12;
@@ -193,6 +194,16 @@ function draw() {
     frame.append(group);
   });
   stage.append(count ? sheet : node("p","No visible nets · Check layers or isolation"));
+  if (circuit && !dense && count) {
+    // Cover only the guides. Measure mounted text in board units, then paint
+    // beneath every pad without adding pointer targets or changing focus.
+    const masks = svg("g",{"pointer-events":"none","aria-hidden":"true",fill:boardFill});
+    for (const label of frame.querySelectorAll("text")) {
+      const {x,y,width,height} = label.getBBox();
+      masks.append(svg("rect",{x:x-3,y:y-2,width:width+6,height:height+4}));
+    }
+    guides.after(masks);
+  }
 }
 
 function render() {
