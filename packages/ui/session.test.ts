@@ -61,3 +61,35 @@ function pending<T>() {
   const promise = new Promise<T>((yes,no) => { resolve = yes; reject = no; });
   return {promise,resolve,reject};
 }
+
+test("only an accepted structured revision exposes its exact board and mapping",async () => {
+  const {compile}=await import("../schematic-layout/examples.ts");
+  const {bindingFor,circuitProject}=await import("../../apps/viewer/src/features/schematic/project.ts");
+  const {files}=await compile("divider");
+  const input=files.map(f=>new File([Buffer.from(f.buffer)],f.name));
+  const session=new Session();
+  const project=circuitProject(input);
+  await session.open(project);
+  const first=session.snapshot!;
+  const bound=bindingFor(first)!;
+  assert.ok(session.current && Object.isFrozen(bound.ticket));
+  assert.equal(bound.revision,first.revision);
+  assert.deepEqual(Buffer.from(await bound.pcb.arrayBuffer()),Buffer.from(files[1]!.buffer));
+  assert.equal(bound.logical.get("/OUT"),"middle");
+  assert.equal(bound.physical.get(objectId("middle")),"/OUT");
+  for (const land of bound.byPad.values()) {
+    const contact=bound.pair.onSheet(land.pad)!;
+    assert.equal(contact.id,land.terminal);
+    assert.ok(bound.pair.onBoard(contact).includes(land.pad));
+  }
+  const refresh=session.refresh();
+  assert.equal(session.current,false);
+  await refresh;
+  const second=session.snapshot!;
+  assert.ok(session.current);
+  assert.equal(bindingFor({...second,data:first.data}),undefined);
+  await session.open(project);
+  assert.equal(bindingFor({...session.snapshot!,data:first.data}),undefined);
+  session.dispose();
+  assert.equal(session.current,false);
+});

@@ -97,7 +97,7 @@ export function drawing(svg: SVGSVGElement) {
   let keyboardTarget: {item:Copper; node:SVGGElement} | undefined;
   function paint(items:Copper[], hidden:Set<string>, net:string, path:Set<string> | undefined,
                  isolated:boolean, selected:string, cut:string, groups:Map<string,number>,
-                 pick:(item:Copper,menu?:MouseEvent)=>void) {
+                 pick:(item:Copper,menu?:MouseEvent)=>void, related:readonly string[]=[]) {
     keyboardTarget = undefined;
     const active = (i:Copper)=>path ? path.has(i.id) : !!net && i.net===net;
     const order = (i:Copper)=>(active(i)?10:0)+(i.kind==="pour"?0:i.kind==="pad"?2:i.kind==="via"?3:1);
@@ -111,7 +111,8 @@ export function drawing(svg: SVGSVGElement) {
       g.append(title);
       const tint = i.layers.length>1 ? "#c2b7db" : i.layers[0]==="F.Cu"?"#ff977c":
         i.layers[0]==="B.Cu"?"#77bdff":"#c799f0";
-      const color = group ? groupColor(group) : i.id===selected?"#77e2c4":active(i)?"#ffe477":tint;
+      const probed = i.id===selected || related.includes(i.id);
+      const color = group ? groupColor(group) : probed?"#77e2c4":active(i)?"#ffe477":tint;
       g.append(draw(i.shape,color));
       if (i.bore) g.append(draw(i.bore,"#0d1620"));
       g.setAttribute("opacity",String((active(i)?1:0.42)*(i.kind==="pour"?0.55:1)));
@@ -121,7 +122,7 @@ export function drawing(svg: SVGSVGElement) {
         // The selection can survive a layer toggle without being painted.
         // Keep the first rendered active item unless the selection itself appears.
         if (i.id===selected || (!keyboardTarget && active(i))) keyboardTarget = {item:i,node:g};
-        if (i.id===selected) g.dataset.selected = "true";
+        if (probed) g.dataset.selected = i.id;
         g.onclick = () => { if (!moved) pick(i); };
         g.oncontextmenu = event => { event.preventDefault(); pick(i,event); };
       }

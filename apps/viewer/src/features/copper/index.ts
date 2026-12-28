@@ -20,7 +20,14 @@ function line(text:string,tag="div",cls="") {
   return node;
 }
 
-export function openCopper(onProbe?: (item:Copper)=>void) {
+type ProjectCopper = {
+  graph:Inspection|undefined;
+  status:string;
+  selection:()=>{net:string|undefined; pads:readonly string[]};
+  select:(net:string,pad?:string)=>void;
+};
+
+export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper, fallback?:()=>HTMLElement|SVGElement) {
   if (document.querySelector("dialog.copper[open]")) return;
   const opener = document.activeElement;
   const dialog = document.createElement("dialog");
@@ -30,7 +37,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     <div class="bar"><strong>Copper</strong><button class="open">Open PCB</button>
       <input type="file" accept=".kicad_pcb" hidden><button class="example">Example</button>
       <button class="practice" title="Route the parallel RC example">Route RC</button>
-      <button class="refresh">Refresh</button><button class="close">Close</button></div>
+      <button class="project" hidden>Project PCB</button><button class="refresh">Refresh</button><button class="close">Close</button></div>
     <div class="layout">
       <section class="nets" aria-label="Assigned nets">
         <input type="search" placeholder="Net, part, pin" aria-label="Net, part, pin" autofocus>
@@ -53,6 +60,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     <div class="popup" role="menu" hidden></div>`;
   const get = <T extends HTMLElement = HTMLElement>(s:string) => dialog.querySelector<T>(s)!;
   const picker = get<HTMLInputElement>('input[type="file"]');
+  const back = get<HTMLButtonElement>(".project");
   const refresh = get<HTMLButtonElement>(".refresh");
   const search = get<HTMLInputElement>('input[type="search"]');
   const svg = dialog.querySelector("svg")!;
@@ -63,6 +71,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   const popup = get(".popup");
   let graph: Inspection | undefined, epoch = 0, selected = "", net = "", from = "", to = "", cut = "";
   let source: File | undefined;
+  let independent=false;
   let isolated = false, pathOnly = false;
   const hidden = new Set<string>();
   const panel=get(".editor");
@@ -188,6 +197,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     selected = "";
     pathOnly = false;
   }
+  function probe(i:Copper) {
+    if (!dialog.open) return;
+    if (graph===project?.graph) project?.select(i.net,i.kind==="pad"?i.id:undefined);
+    onProbe?.(i);
+  }
   function select(i:Copper,start=false,locate=false) {
     stop();
     if (net!==i.net) choose(i.net);
@@ -197,7 +211,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     }
     pathOnly = false;
     selected = i.id;
-    onProbe?.(i);
+    probe(i);
     if (locate) view.locate(i);
     for (const layer of i.layers) hidden.delete(layer);
     render();
@@ -221,7 +235,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       const state = graph.limited.has(n.name)?"Partial · ":open?"Open · ":"";
       const b = button(state+n.name+" · "+n.pads.length,()=>{
         if (direct) select(direct,false,true);
-        else { choose(n.name); render(); }
+        else {
+          choose(n.name);
+          if (dialog.open && graph===project?.graph) project?.select(n.name);
+          render();
+        }
       },n.name===net);
       const context = direct??n.pads[0]??n.items.find(i=>i.id!==cut);
       if (context) bindContext(b,context);
@@ -264,11 +282,13 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
         for (const i of island) groups.set(i.id,group);
       }
     }
+    const related=graph===project?.graph && !selected && project.selection().net===net
+      ? project.selection().pads : [];
     view.paint(graph.items,hidden,net,route,isolated,selected,cut,groups,(i,e)=>{
       if (e) menu(i,svg,e.clientX,e.clientY);
       else if (edit) edit.pick(i);
       else select(i);
-    });
+    },related);
     repaint();
     const isolate = button("Isolate",()=>{ isolated=!isolated; render(); },isolated);
     isolate.disabled = !current || !!edit;
@@ -353,7 +373,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
           selected = select.value; pathOnly = true;
           const pad = current.pads.find(p=>p.id===selected)!;
           for (const layer of pad.layers) hidden.delete(layer);
-          onProbe?.(pad);
+          probe(pad);
           render();
         };
         field.append(name,select);
@@ -380,7 +400,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       for (const i of group) {
         const duplicate = (current.terminals.get(i.terminal!)?.length??0)>1;
         const b = button(duplicate?location(i):label(i)+" · "+i.layers.join(" / "),
-          ()=>select(i,false,true),selected===i.id);
+          ()=>select(i,false,true),selected===i.id || related.includes(i.id));
         b.title = location(i)+" · "+i.id;
         bindContext(b,i);
         pins.append(b);
@@ -389,7 +409,10 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     details.append(pins);
   }
 
-  async function load(file?:File, reloading=false, practice=false) {
+  async function load(file?:File, reloading=false, practice=false, bound=false) {
+    if (!dialog.open) return;
+    independent=!bound;
+    back.hidden=!project || bound;
     stop();
     generated=undefined;
     repaint();
@@ -412,6 +435,26 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     keepFocus();
     status.textContent = reloading?"Refreshing…":"Loading…";
     try {
+      if (bound && project) {
+        graph=project.graph;
+        restriction.hidden=false;
+        report.tabIndex=0;
+        status.textContent=project.status;
+        if (!graph) {
+          message.hidden=false;
+          message.textContent="Project copper unavailable · See Checks";
+          return;
+        }
+        const {net:name,pads}=project.selection();
+        const group=name && graph.nets.get(name);
+        if (group) {
+          choose(group.name);
+          if (pads.length===1 && group.pads.some(i=>i.id===pads[0])) selected=pads[0]!;
+        }
+        fit();
+        render();
+        return;
+      }
       if (file && file.size>4*1024*1024) throw Error("Board exceeds 4 MiB");
       if (practice) {
         const board=await exampleBoard(ticket.epoch);
@@ -425,7 +468,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       }
       const bytes = file ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(demo);
       const result = await importProject(ticket,"board",new Map([["board.kicad_pcb",bytes]]));
-      if (ticket.epoch!==epoch) return;
+      if (ticket.epoch!==epoch || !dialog.open) return;
       if (!result.ok) throw Error(result.diagnostics[0].message);
       const board = result.snapshot.data.board!;
       const next = inspectCopper(board,result.diagnostics,result.snapshot.data.documents.get("board.kicad_pcb"));
@@ -470,10 +513,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       status.textContent = notice+(file?.name??"Synth breakout · example")+" · "+graph.nets.size+" assigned nets";
       render();
     } catch (e) {
-      if (ticket.epoch!==epoch) return;
+      if (ticket.epoch!==epoch || !dialog.open) return;
       status.textContent = (graph?"Stale · ":"Invalid · ")+(e instanceof Error?e.message:"Read failed");
     }
   }
+  back.onclick = ()=>{ search.focus(); void load(undefined,false,false,true); };
   get(".open").onclick = ()=>picker.click();
   picker.onchange = ()=>{
     const file = picker.files?.[0];
@@ -540,9 +584,25 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     stop();
     window.removeEventListener("resize",resize);
     dialog.remove();
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    if (document.querySelector("dialog[open]")) return;
+    if ((opener instanceof HTMLElement || opener instanceof SVGElement) && opener.isConnected) opener.focus();
+    else fallback?.().focus({preventScroll:true});
   };
   document.body.append(dialog);
   dialog.showModal();
-  void load();
+  if (project) void load(undefined,false,false,true);
+  else {
+    refresh.disabled=true;
+    status.textContent="No project board · Open PCB, Example and Route RC are separate tools.";
+    message.textContent="Open a PCB or choose an example";
+  }
+  return {
+    dialog,
+    offer(next?:ProjectCopper) {
+      if (!dialog.open) return;
+      project=next;
+      if (independent) back.hidden=!project;
+      else if (project) void load(undefined,false,false,true);
+    },
+  };
 }

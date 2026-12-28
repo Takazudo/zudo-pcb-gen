@@ -69,8 +69,29 @@ The Board tab displays normalized pad locations with logical guide lines.
 One pin may map to several lands. Select either land to inspect the same
 logical terminal. Use Shift+F10 on a signal to switch between its board
 and schematic views. These guides do not establish copper connectivity,
-layer membership, board dimensions or manufacturing readiness. The Copper
-inspector and 3D preview still open independent board files.
+layer membership, board dimensions or manufacturing readiness.
+
+**Copper** (C) and **3D** (3) use the PCB from the accepted group. Choose
+OUT or R1.2 on the divider to highlight /OUT. Selecting a contact marks
+all its lands. Selecting one physical pad narrows that choice. The 3D ring
+marks the selected pad centre on a visible copper side. Use **Checks** to
+separate read status, component correspondence, same-net continuity and
+external checks. The importer compares exact values and footprint IDs when
+available. It cannot date the files, verify library contents or run external
+checks. The filename shortcut applies only to this manual group picker.
+
+A missing property, conflict or stale read disables selection exchange with
+Copper and 3D. The logical projection still shows terminal assignments
+that passed the pin inventory check. A conflicting value or footprint also
+blocks jumping between Board and Schematic. Copper inspection is limited
+to 4 MiB. An unavailable graph or missing 3D outline leaves the other views
+usable. Refresh reads the chosen snapshots again. Reopen all files together
+to pick up disk edits.
+
+**Open JSON** loads a drawing only. **Open PCB**, Copper **Example** and
+**Route RC** inspect separate inputs without changing project selection.
+Choose **Project PCB** in that tool, or leave and reopen it, to return to
+the structured board. Route RC edits remain in memory in that example.
 
 ## Extending the application
 
@@ -78,7 +99,7 @@ inspector and 3D preview still open independent board files.
   validated domain objects to this projection, retaining stable net IDs. Keep
   physical geometry and sheet transforms in domain adapters. Extend the
   projection explicitly for new features. Checks reports importer diagnostics.
-  The 3D preview uses its own file picker.
+  Project PCB bytes and the pad map belong to the accepted revision.
 - Pass the chosen Project to open in src/viewer.client.tsx. Session.open
   starts a fresh epoch and releases the previous subscription. A watcher
   returns an unsubscribe function and invalidates before asynchronous work.

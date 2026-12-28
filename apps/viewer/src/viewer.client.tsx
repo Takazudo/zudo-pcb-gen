@@ -41,7 +41,7 @@ function Shell() {
         </div>
         <div id="stage" tabindex={0} aria-label="Drawing" />
       </article>
-      <aside id="inspector"><h2>Inspector</h2><div id="details" /></aside>
+      <aside id="inspector"><h2>Inspector</h2><div id="summary" hidden /><div id="details" /></aside>
     </section>
     <footer class="flex gap-control-gap">
       <button data-command="refresh">Refresh</button>
@@ -66,7 +66,7 @@ const stage = el("stage"), popup = el("popup"), search = el("search") as HTMLInp
 const file = el("file") as HTMLInputElement;
 const help = document.querySelector("dialog")!;
 const session = new Session();
-const binding = () => bindingFor(session.snapshot?.data);
+const binding = () => bindingFor(session.snapshot);
 let cursor: PageCursor = {};
 let manifest: string | undefined;
 const preview = sceneView();
@@ -82,6 +82,73 @@ function node(tag: string, text: string) {
   const item = document.createElement(tag);
   item.textContent = text;
   return item;
+}
+type Circuit = NonNullable<ReturnType<typeof binding>>;
+let contact:ObjectId|undefined, occurrence:string|undefined;
+function select(id?:ObjectId,terminal?:ObjectId,land?:string) {
+  session.selected=id;
+  contact=cursor.contact=terminal;
+  occurrence=land;
+  if (terminal) cursor.anchor=terminal;
+  cursor.revealSelection=true;
+}
+function linked(circuit:Circuit) {
+  return session.current && binding()===circuit && circuit.comparison.state==="Matched";
+}
+function selection(circuit:Circuit) {
+  const net=linked(circuit) && session.selected ? circuit.physical.get(session.selected) : undefined;
+  const lands=net && session.selected && contact ? circuit.lands.get(session.selected)!.filter(
+    p=>p.terminal===contact && (!occurrence || p.id===occurrence)) : [];
+  const description=net ? [net,lands[0]?.label,lands.length>1?lands.length+" lands":""].filter(Boolean).join(" · ")
+    : linked(circuit)?"":correspondence(circuit)+" · Cross-probe off";
+  return {net,pads:lands.map(p=>p.id),markers:lands.map(p=>p.pad),description};
+}
+function fromBoard(circuit:Circuit,name:string,pad?:string) {
+  if (!linked(circuit)) return;
+  const id=circuit.logical.get(name);
+  const land=pad && circuit.byPad.get(pad);
+  if (!id || (pad && (!land || land.pad.net!==name))) return select();
+  select(id,land ? land.terminal : undefined,pad);
+}
+function correspondence(circuit:Circuit) {
+  const {state,conflicts,unknown}=circuit.comparison;
+  if (conflicts.length) return "Mismatch · "+conflicts[0];
+  return unknown.length ? "Unknown · "+unknown[0] : state+" pins, values and footprints";
+}
+function continuity(circuit:Circuit,name?:string) {
+  const {graph,unavailable}=circuit;
+  if (!graph) return "Unavailable · "+unavailable;
+  const groups=name ? [graph.nets.get(name)] : [...graph.nets.values()];
+  const split=groups.filter(n=>n && n.groups.length>1).map(n=>n!.name+" · "+n!.groups.length+" pad groups");
+  const limited=groups.some(n=>!n || graph.limited.has(n.name) || n.pads.length<2);
+  return [split.length?"Open "+split.join(", "):"",limited?"Incomplete geometry or fewer than two pads":""]
+    .filter(Boolean).join(" · ") || (groups.length?"Connected in model":"Unknown");
+}
+function checks(circuit?:Circuit) {
+  const report=node("section","");
+  report.id="checks";
+  report.tabIndex=0;
+  report.setAttribute("aria-label","Project checks");
+  const row=(heading:string,value:string)=>{
+    report.append(node("h2",heading),node("p",value));
+  };
+  row("Read / freshness",session.status+" · File snapshot only. Freshness unknown.");
+  row("Correspondence",circuit ? correspondence(circuit) : "Unknown · No project board");
+  if (circuit) {
+    const {conflicts,unknown}=circuit.comparison;
+    for (const finding of [...conflicts,...unknown].slice(1)) report.append(node("p",finding));
+    if (!linked(circuit)) report.append(node("p","Copper and 3D cross-probes off."));
+  }
+  row("Continuity",circuit ? continuity(circuit)+" · Same-net geometry only" : "Unknown · No project board");
+  for (const warning of circuit?.graph?.warnings??[]) report.append(node("p",warning));
+  row("External checks","Electrical and board checks have not run.");
+  for (const d of session.diagnostics) report.append(node("p",d.code+" · "+d.message));
+  return stage.append(report);
+}
+function sceneMode(project:boolean) {
+  status.value=project ? session.status+" · Freshness unknown" : "Separate from JSON and Copper";
+  document.querySelector("output")!.title=status.value;
+  el("title").title=el("title").textContent=project ? binding()!.filename : "Independent PCB";
 }
 function netButton(net: Net) {
   const button = node("button", net.name);
@@ -125,10 +192,18 @@ function transform() {
 // Keep guides clickable, with a single focusable owner per net.
 const guideOwners = new WeakMap<Element,SVGElement>();
 function draw() {
+  const circuit=binding();
+  const owner=circuit && {
+    pcb:circuit.pcb,filename:circuit.filename,mode:sceneMode,
+    selection:()=>selection(circuit),select:(name:string)=>fromBoard(circuit,name),
+  };
+  // A read that started before Open PCB may offer a return to the project,
+  // but must not unmount a newer manual scene or cancel its in-flight read.
+  if (view==="3D" && preview.manual) return preview.offer(owner);
   preview.detach();
   stage.replaceChildren();
   const board = view === "Board";
-  const circuit = binding();
+  stage.tabIndex=view==="Checks"?-1:0;
   el("tools").hidden = !board && view !== "Schematic";
   for (const layer of ["F.Cu","B.Cu"]) {
     command(layer).hidden = !board || !!circuit;
@@ -136,13 +211,9 @@ function draw() {
   }
   command("isolate").disabled = !current();
   command("isolate").setAttribute("aria-pressed", String(isolated));
-  if (view === "3D") return preview.mount(stage);
+  if (view === "3D") return preview.mount(stage,owner,session.snapshot ? undefined : session.status);
+  if (view === "Checks") return checks(circuit);
   if (!session.snapshot) return stage.append(node("p", session.status));
-  if (view === "Checks") {
-    const report = node("section", "Snapshot loaded · Electrical and board checks have not run.");
-    for (const d of session.diagnostics) report.append(node("p", d.code+" · "+d.message));
-    return stage.append(report);
-  }
   if (!nets().length) return stage.append(node("p","Empty project · No nets to display"));
   if (!board) return stage.append(circuit
     ? renderCircuit(circuit.sheet,session.selected,isolated,cursor)
@@ -181,13 +252,20 @@ function draw() {
     for (const [index,pin] of pins.entries()) {
       const pad = svg("circle", { cx:pin.x, cy:pin.y, r:dense?3:16, fill:"#142330",
         stroke:"#edc383","stroke-width":dense?1:9 });
-      const terminal = lands?.[index]?.terminal;
-      if (terminal) pad.dataset.terminal = terminal;
+      const land=lands?.[index];
+      if (land) {
+        pad.dataset.terminal=land.terminal;
+        pad.dataset.land=land.id;
+        if (contact===land.terminal && (!occurrence || occurrence===land.id)) pad.dataset.probed="true";
+      }
       pad.append(svg("title",{},pin.label));
       group.append(pad);
       if (!dense) {
         const label = svg("text",{ x:pin.x, y:pin.y-28,"text-anchor":"middle" },pin.label.slice(0,12));
-        if (terminal) label.dataset.terminal = terminal;
+        if (land) {
+          label.dataset.terminal=land.terminal;
+          label.dataset.land=land.id;
+        }
         group.append(label);
       }
     }
@@ -218,32 +296,45 @@ function render() {
   const next = session.snapshot?.revision.manifest;
   if (manifest !== next) {
     cursor = {};
+    contact=occurrence=undefined;
     if (manifest && circuit) session.selected = undefined;
     manifest = next;
   }
   const net = current();
   if (!net) isolated = false;
   const scene = view === "3D";
+  // A newly mounted manual board needs keyboard focus, a continuing one keeps its own.
+  const continuingManual = scene && preview.manual;
   el("workspace").classList.toggle("scene", scene);
   command("open").hidden = scene;
   command("refresh").hidden = scene;
-  status.value = scene ? "Separate from JSON and Copper" : session.status;
+  status.value = session.status;
   document.querySelector("output")!.title = status.value;
   el("title").textContent = scene ? "Independent PCB" :
     (circuit && view==="Board" ? "Pad projection · " : "")+(session.snapshot?.data.title ?? "Snapshot");
   el("title").title = el("title").textContent!;
+  if (scene) sceneMode(!!circuit && !continuingManual);
   for (const name of views) command(name).setAttribute("aria-pressed",String(name === view));
   list();
   draw();
   // Empty, loading and unavailable views also have a current camera.
   transform();
+  const summary=el("summary");
+  summary.hidden=!circuit;
+  if (circuit) {
+    const selected=net && circuit.physical.get(net.id);
+    const pin=net && circuit.lands.get(net.id)?.find(p=>p.terminal===contact);
+    summary.textContent=[pin?.label,correspondence(circuit),continuity(circuit,selected),"Freshness unknown","External checks not run",
+      linked(circuit)?"":"Physical probes off"].filter(Boolean).join(" · ");
+    summary.classList.toggle("warning",!linked(circuit));
+  } else summary.textContent="";
   const details = el("details");
   details.replaceChildren();
   if (net) {
     details.append(node("h3", net.name),node("p",(circuit ? "Logical" : net.layer)+" · "+net.pins.length+" pins"),
       node("h2","Pin sequence"), ...net.pins.map(pin => node("div",pin.label)));
   } else details.append(node("p","Select a net to inspect its pins."));
-  if (scene) preview.focus();
+  if (scene && !continuingManual) preview.focus();
   else if (pageControl) {
     const control = stage.querySelector<HTMLElement>('[aria-label="'+pageControl+'"]:enabled');
     (control ?? stage).focus({preventScroll:true});
@@ -252,6 +343,7 @@ function render() {
 }
 function open(project: Project) {
   cursor = {};
+  contact=occurrence=undefined;
   manifest = undefined;
   search.value = "";
   hidden.clear();
@@ -278,18 +370,20 @@ search.oninput = list;
 let opener: HTMLElement | SVGElement = stage;
 let target: ObjectId | undefined;
 let targetTerminal: ObjectId | undefined;
+let targetLand:string|undefined;
 let nested = false;
 function dismiss(restore = true) {
   if (popup.hidden) return;
   popup.hidden = true;
   if (restore) (opener.isConnected ? opener : stage).focus();
 }
-function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false, terminal?:ObjectId) {
+function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = false, terminal?:ObjectId, land?:string) {
+  targetLand=land;
   targetTerminal = terminal ?? anchor.dataset.terminal as ObjectId | undefined;
   nested = sub;
   opener = anchor;
   target = anchor.dataset.net as ObjectId | undefined;
-  const actions = sub ? views : target ? ["Inspect net","Show on board","Show on schematic"] :
+  const actions = sub ? views : target ? (binding()?.comparison.state==="Mismatch" ? ["Inspect net"] : ["Inspect net","Show on board","Show on schematic"]) :
     view === "3D" ? ["Switch view ›","Copper inspector",...(preview.available ? ["Open PCB"] : []),"Shortcuts"] :
     ["Switch view ›","Copper inspector","Open JSON","Open circuit files…","Load example","Refresh","Shortcuts"];
   popup.replaceChildren(...actions.map(action => {
@@ -303,39 +397,67 @@ function menu(anchor: HTMLElement | SVGElement, x: number, y: number, sub = fals
   popup.style.top = Math.max(4,Math.min(y,innerHeight-popup.offsetHeight-4))+"px";
   popup.querySelector("button")!.focus();
 }
-function run(action: string, id?: ObjectId, terminal?: ObjectId) {
+let copper:ReturnType<typeof openCopper>;
+function projectCopper() {
+  const circuit=binding();
+  return circuit && {
+    graph:circuit.graph,
+    status:[circuit.filename,session.status,linked(circuit)?"Freshness unknown":correspondence(circuit)+" · Cross-probe off",
+      circuit.unavailable].filter(Boolean).join(" · "),
+    selection:()=>selection(circuit),
+    select:(name:string,pad?:string)=>{
+      if (!linked(circuit)) return;
+      fromBoard(circuit,name,pad);
+      if (view==="3D") preview.sync();
+      else render();
+    },
+  };
+}
+function run(action: string, id?: ObjectId, terminal?: ObjectId, land?:string) {
   if (action === "Switch view ›") return menu(opener,popup.offsetLeft,popup.offsetTop,true);
   dismiss();
   if (id) {
     const net = nets().find(candidate => candidate.id === id);
     if (!net) return;
-    session.selected = net.id;
-    if (binding()) {
-      if (terminal) cursor.anchor = terminal;
-      cursor.revealSelection = true;
-    }
+    select(net.id,terminal,land);
     // Explicit navigation reveals only the target layer. A view switch or
     // refresh alone must never override the user's layer choices.
     if (action === "Show on board" || (action === "Inspect net" && view === "Board"))
       hidden.delete(net.layer);
   }
   const leavingScene = view === "3D" && views.includes(action) && action !== view;
-  if (views.includes(action)) view = action;
+  if (views.includes(action)) {
+    if (action!==view && binding()?.comparison.state==="Mismatch" &&
+        (action==="Board" || action==="Schematic")) select();
+    view = action;
+  }
   switch (action) {
     case "menu": {
       const button = command(action), rect = button.getBoundingClientRect();
       return menu(button,rect.left,rect.bottom);
     }
     case "Copper inspector": {
-      // The physical board has a separate identity from the illustration.
-      // Probe events are momentary. Never join unrelated projects by net name.
+      const circuit=binding();
       if (document.activeElement === document.body) command(action).focus();
-      openCopper(item => {
+      const anchor=document.activeElement;
+      const netId=anchor?.getAttribute("data-net");
+      const origin=netId && stage.contains(anchor) ? stage : netId && el("nets").contains(anchor) ? el("nets") : undefined;
+      const handle=openCopper(item => {
         const { id, net, kind, ref, pin, layers } = item;
         el("viewer").dispatchEvent(new CustomEvent("copper-probe", {
           detail: { id, net, kind, ref, pin, layers: [...layers] },
         }));
+      },projectCopper(),()=>{
+        if (circuit && binding()===circuit && origin) {
+          for (const item of origin.querySelectorAll<HTMLElement|SVGElement>("[data-net]"))
+            if (item.dataset.net===netId) return item;
+        }
+        return command("Copper inspector");
       });
+      if (handle) {
+        copper=handle;
+        handle.dialog.addEventListener("close",()=>{ if (copper===handle) copper=undefined; });
+      }
       return;
     }
     case "Open PCB": return preview.open();
@@ -347,7 +469,7 @@ function run(action: string, id?: ObjectId, terminal?: ObjectId) {
     case "refresh": case "Refresh": return void session.refresh();
     case "Show on board": view = "Board"; break;
     case "Show on schematic": view = "Schematic"; break;
-    case "clear": session.selected = undefined; break;
+    case "clear": select(); break;
     case "isolate": isolated = !isolated; break;
     case "F.Cu": case "B.Cu": hidden.has(action) ? hidden.delete(action) : hidden.add(action); break;
     case "fit": cameras.set(view,home()); return transform();
@@ -356,11 +478,14 @@ function run(action: string, id?: ObjectId, terminal?: ObjectId) {
       return transform();
   }
   render();
-  if (leavingScene) command(view).focus();
+  if (action==="Checks") el("checks").focus({preventScroll:true});
+  else if (leavingScene) command(view).focus();
 }
 
-const terminalOf = (event:Event) =>
-  (event.target as Element).closest<HTMLElement|SVGElement>("[data-terminal]")?.dataset.terminal as ObjectId | undefined;
+function terminalOf(event:Event):[ObjectId|undefined,string|undefined] {
+  const data=(event.target as Element).closest<SVGElement>("[data-terminal],[data-contact]")?.dataset;
+  return [(data?.terminal??data?.contact) as ObjectId|undefined,data?.land];
+}
 const item = (event: Event) => guideOwners.get(event.target as Element) ??
   (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
 document.addEventListener("pointerdown", event => {
@@ -370,9 +495,9 @@ document.addEventListener("click", event => {
   const button = (event.target as Element).closest("button");
   const net = item(event);
   if (button?.dataset.command === "Copper inspector" && !popup.contains(button)) button.focus();
-  if (net) run("Inspect net", net.dataset.net as ObjectId, terminalOf(event));
+  if (net) run("Inspect net", net.dataset.net as ObjectId, ...terminalOf(event));
   else if (button?.dataset.command) {
-    if (popup.contains(button)) run(button.dataset.command,target,targetTerminal);
+    if (popup.contains(button)) run(button.dataset.command,target,targetTerminal,targetLand);
     else run(button.dataset.command);
   }
 });
@@ -380,7 +505,7 @@ document.addEventListener("contextmenu", event => {
   const net = item(event);
   if (!net) return;
   event.preventDefault();
-  menu(net,event.clientX,event.clientY,false,terminalOf(event));
+  menu(net,event.clientX,event.clientY,false,...terminalOf(event));
 });
 window.addEventListener("resize", () => dismiss());
 document.addEventListener("keydown", e => {
@@ -424,16 +549,16 @@ document.addEventListener("keydown", e => {
   const keys: Record<string,string> = {Escape:"clear","+":"in","=":"in","-":"out","0":"fit"};
   const action = keys[e.key] ?? views[Number(e.key)-1];
   if (action) run(action);
-  if (stage.contains(e.target as Node) && e.key.startsWith("Arrow")) {
+  if (view!=="Checks" && stage.contains(e.target as Node) && e.key.startsWith("Arrow")) {
     e.preventDefault();
     camera().x += e.key==="ArrowLeft"?-24:e.key==="ArrowRight"?24:0;
     camera().y += e.key==="ArrowUp"?-24:e.key==="ArrowDown"?24:0;
     transform();
   }
 });
-stage.onwheel = e => { e.preventDefault(); run(e.deltaY<0?"in":"out"); };
+stage.onwheel = e => { if (view==="Checks") return; e.preventDefault(); run(e.deltaY<0?"in":"out"); };
 stage.onpointerdown = e => {
-  if (e.button || item(e)) return;
+  if (view==="Checks" || e.button || item(e)) return;
   stage.setPointerCapture(e.pointerId);
   const {x,y} = camera();
   stage.onpointermove = move => {
@@ -443,5 +568,13 @@ stage.onpointerdown = e => {
   };
   stage.onlostpointercapture = () => { stage.onpointermove = null; };
 };
-session.changed = () => { if (view !== "3D") { dismiss(); render(); } };
+session.changed = phase => {
+  if (phase==="reading") {
+    copper?.dialog.close();
+    preview.reset();
+  }
+  dismiss();
+  render();
+  if (phase==="settled") copper?.offer(projectCopper());
+};
 open(demo);

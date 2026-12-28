@@ -68,6 +68,7 @@ test("copper feature on a disposable ZFB shell and offline build", {timeout:9000
     };
     await trigger.focus();
     await press("Enter");
+    await button("Example").click();
     await dlg.getByText("Connected in model",{exact:true}).waitFor();
     assert.equal(await button("Fit").evaluate(e=>e.getBoundingClientRect().height),32);
     assert.equal(await dlg.locator(".bar").first().evaluate(e=>getComputedStyle(e).gap),"6px");

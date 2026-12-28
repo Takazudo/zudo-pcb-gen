@@ -14,7 +14,8 @@ function aperture([x,y,w,h,angle]:Shape,shape="oval") {
   return result;
 }
 
-export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, parts:boolean, mask:boolean, net?:string) {
+export type Marker = {centre:{x:number;y:number};layers:readonly string[]};
+export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, parts:boolean, mask:boolean, net?:string, markers:readonly Marker[]=[]) {
   const {canvas} = ctx;
   const ratio = Math.min(devicePixelRatio,2);
   const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -125,6 +126,15 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, 
   }
   ctx.restore();
   components(side);
+  for (const {centre,layers} of markers) {
+    if (!layers.some(l=>l==="*.Cu" || l==="F&B.Cu" || l===(side===1?"F.Cu":"B.Cu"))) continue;
+    const [x,y]=project([centre.x/1e6,centre.y/1e6,z]);
+    ctx.beginPath();
+    ctx.arc(x,y,9/scale,0,2*Math.PI);
+    ctx.lineWidth=2/scale;
+    ctx.strokeStyle="#77e2c4";
+    ctx.stroke();
+  }
   if (!parts) return;
   ctx.scale(1/scale,1/scale);
   ctx.font="bold 12px monospace";
