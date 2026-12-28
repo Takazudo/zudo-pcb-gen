@@ -1,5 +1,7 @@
 import { checkNavigation } from "../schematic-layout/navigation.ts";
 import { backplane } from "../schematic-layout/examples.ts";
+import { example as generatedExample } from "../board-generator/examples.ts";
+import { generateBoard } from "../board-generator/index.ts";
 import { checkScene } from "../scene/viewer.ts";
 import { verifyViewerAssets } from "./assets.ts";
 import { execFileSync } from "node:child_process";
@@ -14,7 +16,7 @@ before(() => {
   verifyViewerAssets();
 });
 
-for (const surface of ["illustration", "copper", "scene"]) for (const offline of [false,true]) {
+for (const surface of ["illustration", "copper", "scene", "routing"]) for (const offline of [false,true]) {
   test("production "+(offline?"offline document":"SPA")+" · "+surface, {timeout:90000}, async () => {
     await verifyRoute(surface,offline);
   });
@@ -27,7 +29,7 @@ async function verifyRoute(surface:string, offline:boolean) {
   const errors: string[] = [];
   console.log(engine.name(), browser.version());
   try {
-    for (const width of [390,819,820,821,822,1440]) {
+    for (const width of [390,...(surface==="routing"?[499,500,501]:[]),819,820,821,822,1440]) {
       const page = await browser.newPage({viewport:{width,height:900},locale:"en-US",
         colorScheme:"dark",reducedMotion:"reduce",deviceScaleFactor:1,serviceWorkers:"block"});
       page.setDefaultTimeout(4000);
@@ -61,8 +63,8 @@ async function verifyRoute(surface:string, offline:boolean) {
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
       assert.equal(await loc("#stage").evaluate(e=>e.getBoundingClientRect().left===0),width<=820);
-      if (surface==="copper" || surface==="scene") {
-        await (surface==="scene" ? checkScene : checkCopper)(page,shot);
+      if (surface==="copper" || surface==="scene" || surface==="routing") {
+        await (surface==="routing" ? checkRouting : surface==="scene" ? checkScene : checkCopper)(page,shot);
         await page.close();
         assert.deepEqual(errors,[]);
         continue;
@@ -281,6 +283,8 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   await dialog.getByText(/^Stale/).waitFor();
   assert.equal(await camera(),position);
   await shot("copper-stale");
+  assert.equal(await button("Route from pad").count(),0);
+  assert.match(await dialog.locator(".status").innerText(),/Inspection only/);
   await button("Refresh").click();
   await dialog.getByText(/^linked.kicad_pcb/).waitFor();
   assert.equal(await camera(),position);
@@ -370,4 +374,197 @@ async function checkRefreshPage(page:Page) {
   assert.equal(await page.locator("#details h3").count(),0);
   assert.equal(await page.getByRole("button",{name:"Fit drawing"}).innerText(),"100%");
   await checkNavigation(page);
+}
+
+async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
+  const width=page.viewportSize()!.width;
+  const trigger=page.getByRole("button",{name:"Copper inspector"});
+  const d=page.locator("dialog.copper"), svg=d.locator("svg"), panel=d.locator(".editor");
+  const camera=()=>svg.getAttribute("viewBox");
+  const button=(name:string)=>d.getByRole("button",{name,exact:true});
+  const press=(key:string)=>page.keyboard.press(key);
+  const accept=button("Accept in memory");
+  const ready=()=>panel.locator(".accept:enabled").waitFor();
+  const pad=(pin:string)=>svg.locator('[data-part="pad"]').filter({hasText:pin});
+  const tracks=svg.locator('[data-part="track"]');
+  const menu=d.getByRole("menu");
+  const focused=()=>svg.evaluate(e=>document.activeElement===e);
+  await trigger.click();
+  await d.getByText("Connected in model").waitFor();
+  assert.equal(await button("Route from pad").count(),0);
+  assert.ok(await d.locator(":scope > .bar").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await button("Route RC").click();
+  await panel.waitFor();
+  assert.ok(await focused());
+  assert.equal(await panel.locator("h3").innerText(),"R8.2 → C4.1");
+  assert.equal(await tracks.count(),0);
+  assert.equal(await panel.evaluate(e=>getComputedStyle(e).display),width<=820?"grid":"block");
+  assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth));
+  assert.equal(await svg.locator(".substrate text").count(),4);
+  assert.ok(await svg.locator(".substrate text").evaluateAll(nodes=>nodes.every(el=>{
+    const r=el.getBoundingClientRect();
+    return r.height>7 && r.height<32 && r.width<75;
+  })));
+  await shot("routing");
+  await press("p");
+  await ready();
+  assert.equal(await tracks.count(),0);
+  assert.equal(await svg.locator(".proposal line").count(),1);
+  assert.match(await panel.innerText(),/Open \/RETURN/);
+  await shot("route-preview");
+  await accept.click();
+  await d.getByText(/revision 1/).waitFor();
+  assert.equal(await tracks.count(),1);
+  const first=await tracks.locator("path").first().getAttribute("d");
+  assert.ok(first);
+  assert.equal(await button("Route from pad").count(),0);
+  await pad("C4.2").click({button:"right"});
+  await menu.getByText("Route from pad").click();
+  assert.equal(await panel.locator("h3").innerText(),"C4.2 → R8.1");
+  await pad("R8.1").click();
+  await ready();
+  await accept.click();
+  await d.getByText(/revision 2/).waitFor();
+  assert.equal(await tracks.count(),2);
+  assert.ok((await tracks.locator("path").evaluateAll(paths=>paths.map(p=>p.getAttribute("d")))).includes(first));
+  assert.equal(await d.locator(".nets button").filter({hasText:"Open"}).count(),0);
+  await shot("route-accepted");
+  if (width!==390 && width!==1440) return;
+
+  await button("Route RC").click();
+  await panel.waitFor();
+  await press("Shift+F10");
+  await menu.waitFor();
+  await press("Escape");
+  assert.ok(await focused() && await panel.isVisible());
+  await press("Escape");
+  assert.ok(await focused() && await panel.isHidden());
+  await button("Route from pad").focus();
+  await press("Enter");
+  await panel.waitFor();
+  await press("Escape");
+  assert.ok(await button("Route from pad").evaluate(e=>e===document.activeElement));
+  await svg.focus();
+  await press("r");
+  await panel.waitFor();
+  // A drag is a camera operation. Only a click adds a snapped point.
+  const point=(x:number,y:number)=>svg.evaluate((s,[x,y]:[number,number])=>{
+    const p=new DOMPoint(x,y).matrixTransform((s as SVGSVGElement).getScreenCTM()!);
+    return {x:p.x,y:p.y};
+  },[x,y] as [number,number]);
+  const before=await camera();
+  const start=await point(85,87);
+  await page.mouse.move(start.x,start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x+14,start.y+9,{steps:4});
+  await page.mouse.up();
+  assert.notEqual(await camera(),before);
+  await press("=");
+  const zoom=await camera();
+  assert.equal(await panel.locator("li").count(),0);
+  await button("Via").click();
+  const p=await point(82,86);
+  await page.mouse.click(p.x,p.y);
+  assert.equal(await panel.locator("li").innerText(),"82, 86 · via");
+  await press("Control+z");
+  assert.ok(await button("Redo").isEnabled());
+  await button("Redo").click();
+  await button("Preview").click();
+  await panel.getByText(/Return to the front/).waitFor();
+  assert.ok(await accept.isDisabled());
+  await panel.getByLabel("Y · mm").fill("92");
+  await button("Add bend").click();
+  await button("Preview").click();
+  await ready();
+  assert.equal(await svg.locator(".proposal circle").count(),2);
+  assert.equal(await svg.locator(".proposal line").count(),3);
+  await button("B.Cu").click();
+  assert.equal(await svg.locator(".proposal line").count(),2);
+  await shot("route-layer");
+  await accept.click();
+  assert.equal(await camera(),zoom);
+  assert.equal(await button("B.Cu").getAttribute("aria-pressed"),"false");
+  await button("B.Cu").click();
+  assert.equal(await tracks.count(),3);
+  assert.equal(await svg.locator('[data-part="via"]').count(),2);
+  await button("Simulate cut").click();
+  assert.equal(await button("Route from pad").count(),0);
+  await button("Restore via").click();
+  await button("Route RC").click();
+  await panel.waitFor();
+  await panel.getByLabel("X · mm").fill("80");
+  await button("Add bend").click();
+  await button("Preview").click();
+  await panel.getByText(/blocked by pad:R8.1/).waitFor();
+  assert.ok(await accept.isDisabled());
+  await shot("route-blocked");
+  await button("Undo").click();
+  await button("Auto all").click();
+  await ready();
+  assert.equal(await svg.locator(".proposal line").count(),2);
+  await panel.locator("summary").click();
+  await panel.getByLabel("Width").fill("0.1");
+  assert.ok(await accept.isDisabled());
+  await button("Auto all").click();
+  await panel.getByText(/violates minimum rules/).waitFor();
+  await button("Cancel").click();
+  assert.equal(await tracks.count(),0);
+  assert.ok(await focused());
+  // The popup must target the clicked pad, even with another pad selected.
+  await pad("R8.1").dispatchEvent("contextmenu",{clientX:width-1,clientY:899});
+  const box=await menu.boundingBox();
+  assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=900);
+  await shot("route-menu");
+  await press("End");
+  await press("Home");
+  await menu.getByText("Route from pad").click();
+  assert.equal(await panel.locator("h3").innerText(),"R8.1 → C4.2");
+  // Invalidate the first request while its promise is pending. Only the
+  // latest automatic proposal can contribute the second net.
+  await panel.evaluate(el=>{
+    el.querySelector<HTMLButtonElement>(".preview")!.click();
+    el.querySelector<HTMLButtonElement>(".auto")!.click();
+  });
+  await ready();
+  assert.match(await panel.innerText(),/All nets connected/);
+  assert.equal(await svg.locator(".proposal line").count(),2);
+  await accept.click();
+  assert.equal(await tracks.count(),2);
+  await d.getByText(/revision 1/).waitFor();
+  // A replacement during generation must win even when it uses exactly
+  // the same footprint identities and layout as the generated example.
+  const {ticket,circuit,layout}=generatedExample("parallel");
+  const result=await generateBoard(ticket,circuit,{...layout,segments:[]});
+  assert.ok(result.ok);
+  await d.evaluate(el=>{
+    const read=File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer=function() {
+      File.prototype.arrayBuffer=read;
+      return new Promise<ArrayBuffer>((resolve,reject)=>{
+        window.addEventListener("read-snapshot",()=>read.call(this).then(resolve,reject),{once:true});
+      });
+    };
+    el.querySelector<HTMLButtonElement>(".practice")!.click();
+  });
+  await d.locator('input[type="file"]').setInputFiles({
+    name:"synthetic-parallel-"+"long-name-".repeat(11)+".kicad_pcb",
+    mimeType:"text/plain",buffer:Buffer.from(result.snapshot.data.pcb.text),
+  });
+  await d.getByText(/^Loading/).waitFor();
+  await shot("route-loading");
+  await page.evaluate(()=>window.dispatchEvent(new Event("read-snapshot")));
+  await d.getByText(/^synthetic-parallel/).waitFor();
+  assert.match(await d.locator(".status").innerText(),/Inspection only/);
+  await svg.focus();
+  await press("r");
+  assert.ok(await panel.isHidden());
+  assert.equal(await button("Route from pad").count(),0);
+  await pad("R8.2").click({button:"right"});
+  assert.equal(await menu.getByText("Route from pad").count(),0);
+  await press("Escape");
+  await shot("route-readonly");
+  assert.ok(await d.evaluate(e=>e.scrollWidth<=e.clientWidth));
+  await press("Escape");
+  await d.waitFor({state:"detached"});
+  assert.ok(await trigger.evaluate(e=>document.activeElement===e));
 }

@@ -37,6 +37,21 @@ dialog.copper {
 .copper .status { padding:.375rem var(--inset);overflow:auto;max-height:4.5rem;overflow-wrap:anywhere;background:#13202c }
 .copper .status span { margin-right:var(--inset) }
 @media (hover:hover) { .copper [data-part]:hover { filter:brightness(1.4);opacity:1 } }
+.copper .editor .stack + .stack { border-top:1px solid var(--line);padding-top:var(--inset);margin-top:var(--inset) }
+.copper .editor .route-pair { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);align-items:center }
+.copper .editor input { width:100%;margin-top:.25rem }
+.copper .editor button { text-align:center }
+.copper .editor .accept:enabled { background:var(--accent);color:#10202b;font-weight:600 }
+.copper .editor summary { cursor:pointer;padding-block:var(--gap) }
+.copper .editor ol { margin-top:0 }
+.copper .editor h3 { font-size:1rem }
+.copper svg.routing { cursor:crosshair }
+.copper .substrate text { fill:#a6c5cc;font:16px ui-monospace,monospace }
+.copper .substrate text.active { fill:#f1f5fc;font-weight:600 }
+@media (max-width:500px) {
+  .copper > .bar strong { display:none }
+  dialog.copper > .bar button { padding-inline:.375rem }
+}
 @media (max-width:820px) {
   .copper .layout { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(0,30dvh) }
   .copper section { padding:.5rem var(--inset) }
@@ -44,7 +59,8 @@ dialog.copper {
   .copper .nets .stack { margin:0;flex:1 }
   .copper .nets button { flex:none;width:auto;max-width:10rem }
   .copper input { flex:none;width:34% }
-  .copper .details { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--inset);align-items:start }
+  .copper .editor .stack + .stack { border:0;margin:0;padding:0 }
+  .copper .editor,.copper .details { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--inset);align-items:start }
   .copper .details > * { margin:0;padding:0;border:0 }
   .copper .details > * > * { min-width:0 }
 }

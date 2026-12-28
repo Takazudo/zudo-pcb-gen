@@ -1,11 +1,13 @@
 import type { Copper } from "../../../../../packages/connectivity/index.ts";
+import type { Layout } from "../../../../../packages/board-generator/index.ts";
+import type { editRoute } from "./routing.ts";
 import type { Shape } from "../../../../../packages/connectivity/geometry.ts";
 
 const unit = 2_000_000;
 export const groupColor = (group:number)=>group===1?"#ffe477":group===2?"#ff91c7":
   "hsl("+Math.round((group*137.5)%360)+" 85% 74%)";
 const ns = "http://www.w3.org/2000/svg";
-const centre = (s:Shape) => [(s.left+s.right)/2/unit,(s.top+s.bottom)/2/unit] as const;
+export const centre = (s:Shape) => [(s.left+s.right)/2/unit,(s.top+s.bottom)/2/unit] as const;
 
 function draw(s: Shape, color: string) {
   const node = document.createElementNS(ns,"path");
@@ -32,7 +34,7 @@ export function drawing(svg: SVGSVGElement) {
   function update() {
     svg.setAttribute("viewBox",[x-width/(2*zoom),y-height/(2*zoom),width/zoom,height/zoom].join(" "));
   }
-  function fit(items: Copper[]) {
+  function fit(items: Copper[], layout?:Layout) {
     const extent = items.reduce((b,{shape:s})=>({
       left:Math.min(b.left,s.left),right:Math.max(b.right,s.right),
       top:Math.min(b.top,s.top),bottom:Math.max(b.bottom,s.bottom),
@@ -40,6 +42,11 @@ export function drawing(svg: SVGSVGElement) {
     if (items.length) {
       x = (extent.left+extent.right)/(2*unit); y = (extent.top+extent.bottom)/(2*unit);
       width = (extent.right-extent.left)/unit*1.16; height = (extent.bottom-extent.top)/unit*1.16;
+    }
+    if (layout) {
+      const {start,end}=layout.outline;
+      x=(Number(start[0])+Number(end[0]))/2; y=(Number(start[1])+Number(end[1]))/2;
+      width=(Number(end[0])-Number(start[0]))*1.13; height=(Number(end[1])-Number(start[1]))*1.13;
     }
     zoom = 1;
     update();
@@ -122,5 +129,79 @@ export function drawing(svg: SVGSVGElement) {
     }
     svg.replaceChildren(fragment);
   }
-  return { fit,scale,locate,paint,target:()=>keyboardTarget };
+  // Only the generated RC example has an editable layout. The annotations
+  // never enter the inspection graph or intercept hit testing.
+  function annotate(layout:Layout|undefined, pads:Copper[], hidden:Set<string>, edit?:ReturnType<typeof editRoute>) {
+    svg.onclick=null;
+    svg.querySelectorAll(".proposal,.substrate").forEach(node=>node.remove());
+    svg.classList.toggle("routing",!!edit);
+    if (!layout) return;
+    function layer(name:string) {
+      const g=document.createElementNS(ns,"g");
+      g.setAttribute("pointer-events","none");
+      g.setAttribute("class",name);
+      return g;
+    }
+    const base=layer("substrate"), overlay=layer("proposal");
+    svg.prepend(base);
+    svg.append(overlay);
+    function shape(parent:SVGGElement,tag:string,attrs:Record<string,string|number>) {
+      const node=document.createElementNS(ns,tag);
+      for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,String(v));
+      parent.append(node);
+      return node;
+    }
+    const {start,end}=layout.outline;
+    shape(base,"rect",{x:start[0],y:start[1],width:Number(end[0])-Number(start[0]),
+      height:Number(end[1])-Number(start[1]),fill:"#112d32",stroke:"#476569","stroke-width":.08});
+    const middle=(Number(start[0])+Number(end[0]))/2;
+    // Small grid marks are 1 mm apart, twice the pointer snap.
+    const dots=[];
+    for (let px=Number(start[0])+1;px<Number(end[0]);px++)
+      for (let py=Number(start[1])+1;py<Number(end[1]);py++) dots.push("M"+px+" "+py+"h0");
+    shape(base,"path",{d:dots.join(""),stroke:"#335258","stroke-width":.087,"stroke-linecap":"round"});
+    if (!hidden.has("F.Cu")) for (const pad of pads) {
+      const [px,py]=centre(pad.shape);
+      const left=px<middle;
+      const text=shape(base,"text",{transform:"translate("+(px+(left?-1:1))+" "+(py+.26)+") scale(.05)",
+        "text-anchor":left?"end":"start",class:pad.net===edit?.from.net?"active":""});
+      text.textContent=label(pad);
+    }
+    if (!edit) return;
+    svg.onclick=e=>{
+      const m=svg.getScreenCTM();
+      if (m && !moved && e.target===svg && hidden.size<2) {
+        const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
+        edit.point(p.x,p.y);
+      }
+    };
+    type Pair = readonly [string,string];
+    function line(a:Pair,b:Pair,copper:string,width:string,dash:string) {
+      if (hidden.has(copper)) return;
+      shape(overlay,"line",{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:copper==="F.Cu"?"#77e2c4":"#77bdff",
+        "stroke-linecap":"round","stroke-width":width,"stroke-dasharray":dash});
+    }
+    function via(at:Pair,size:string,drill:string) {
+      if (hidden.size<2) shape(overlay,"circle",{cx:at[0],cy:at[1],r:(Number(size)+Number(drill))/4,
+        fill:"#0d1620",stroke:"#ddbcff","stroke-width":(Number(size)-Number(drill))/2});
+    }
+    const pos=(p:Copper):Pair=>[String(centre(p.shape)[0]),String(centre(p.shape)[1])];
+    const next=edit.proposal;
+    if (next) {
+      for (const s of next.segments.slice(layout.segments.length)) line(s.start,s.end,s.layer,s.width,"none");
+      for (const v of next.vias.slice(layout.vias.length)) via(v.at,v.diameter,v.drill);
+    } else {
+      let a=pos(edit.from), copper="F.Cu";
+      for (const b of edit.bends) {
+        line(a,b.at,copper,"0.16",".28 .24");
+        if (b.via) {
+          via(b.at,"0.8","0.4");
+          copper=copper==="F.Cu"?"B.Cu":"F.Cu";
+        }
+        a=b.at;
+      }
+      line(a,pos(edit.to),copper,"0.07",".18 .24");
+    }
+  }
+  return { fit,scale,locate,paint,annotate,target:()=>keyboardTarget };
 }

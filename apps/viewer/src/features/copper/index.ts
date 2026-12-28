@@ -3,6 +3,7 @@ import { projectId, request } from "../../../../../packages/contracts/index.ts";
 import { importProject } from "../../../../../packages/kicad/index.ts";
 import { drawing, groupColor, label, location } from "./drawing.ts";
 import { demo } from "./example.ts";
+import { editRoute, exampleBoard, retain } from "./routing.ts";
 import { style } from "./style.ts";
 
 function button(text:string, action:()=>void, pressed?:boolean) {
@@ -28,6 +29,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   dialog.innerHTML = `<style>${style}</style>
     <div class="bar"><strong>Copper</strong><button class="open">Open PCB</button>
       <input type="file" accept=".kicad_pcb" hidden><button class="example">Example</button>
+      <button class="practice" title="Route the parallel RC example">Route RC</button>
       <button class="refresh">Refresh</button><button class="close">Close</button></div>
     <div class="layout">
       <section class="nets" aria-label="Assigned nets">
@@ -41,6 +43,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
           <p></p>
         </div>
       </div>
+      <section class="editor" aria-label="Route copper" hidden></section>
       <section class="details" aria-label="Connectivity"></section>
     </div>
     <div class="status" role="status"><span></span><small></small></div>
@@ -58,6 +61,71 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   let source: File | undefined;
   let isolated = false, pathOnly = false;
   const hidden = new Set<string>();
+  const panel=get(".editor");
+  let generated: Awaited<ReturnType<typeof exampleBoard>>|undefined;
+  let edit:ReturnType<typeof editRoute>|undefined;
+  const fit=()=>{ if (graph) view.fit(graph.items,generated?.previous.layout); };
+  function repaint() {
+    const pads=generated && graph ? graph.items.filter(i=>i.kind==="pad" &&
+      (!(isolated || pathOnly) || i.net===net)) : [];
+    view.annotate(generated?.previous.layout,pads,hidden,edit);
+  }
+  function stop() {
+    edit?.close();
+    edit=undefined;
+    panel.hidden=true;
+    details.hidden=false;
+  }
+  let routeFocus:string|undefined;
+  function cancel() {
+    stop();
+    render();
+    const prior = routeFocus && [...dialog.querySelectorAll("button")].find(b=>b.title===routeFocus);
+    (prior || svg).focus();
+  }
+  function destination(pad:Copper) {
+    if (!generated || cut || pad.kind!=="pad" || !pad.layers.includes("F.Cu")) return;
+    const n=graph?.nets.get(pad.net);
+    if (!n || !n.pads.includes(pad) || n.pads.length!==2 || n.groups.length!==2) return;
+    return n.pads.find(p=>p!==pad && p.layers.includes("F.Cu"));
+  }
+  function begin(pad:Copper) {
+    const end=destination(pad), owner=generated;
+    if (!end || !owner || !dialog.open) return;
+    const anchor=document.activeElement;
+    routeFocus=anchor instanceof HTMLButtonElement && (list.contains(anchor) || details.contains(anchor))
+      ? anchor.title : undefined;
+    choose(pad.net);
+    from=selected=pad.id;
+    to=end.id;
+    isolated=false;
+    hidden.delete("F.Cu");
+    edit=editRoute(panel,owner.previous,pad,end,repaint,candidate=>{
+      if (!dialog.open || owner!==generated || !edit) return;
+      const next=retain(owner.previous.circuit,candidate);
+      const updated=inspectCopper(next.board);
+      stop();
+      dismiss(false);
+      generated=next;
+      graph=updated;
+      status.textContent=revisionStatus();
+      render();
+      svg.focus();
+    },cancel);
+    details.hidden=true;
+    panel.hidden=false;
+    panel.scrollTop=0;
+    onProbe?.(pad);
+    render();
+    svg.focus();
+  }
+  function revisionStatus() {
+    return "Parallel RC · revision "+generated!.previous.receipt.revision.sequence+" · in memory only";
+  }
+  function activePad() {
+    const pads=graph?.nets.get(net)?.pads;
+    return pads?.find(i=>i.id===selected)??pads?.find(i=>i.id===from);
+  }
   let returnTo: HTMLElement | SVGElement = svg;
 
   function dismiss(restore=true) {
@@ -83,6 +151,8 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       isolated = true;
       select(i);
     }));
+    if (edit && i===edit.to) popup.append(entry("Preview to pad",()=>edit?.pick(i)));
+    if (destination(i)) popup.append(entry("Route from pad",()=>begin(i)));
     if (i.kind==="pad") popup.append(entry("Trace from pad",()=>select(i,true)));
     else if (i.kind!=="pour") popup.append(cut ?
       entry("Restore previous cut",()=>toggleCut("")) :
@@ -106,6 +176,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   }
 
   function choose(name:string) {
+    stop();
     const pads = graph!.nets.get(name)!.pads;
     net = name;
     from = pads[0]?.id??"";
@@ -114,6 +185,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     pathOnly = false;
   }
   function select(i:Copper,start=false,locate=false) {
+    stop();
     if (net!==i.net) choose(i.net);
     if (start) {
       if (to===i.id) to = from;
@@ -128,6 +200,7 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
   }
   function toggleCut(id:string) {
     if (id && cut) return;
+    stop();
     cut = id;
     selected = "";
     pathOnly = false;
@@ -189,12 +262,14 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     }
     view.paint(graph.items,hidden,net,route,isolated,selected,cut,groups,(i,e)=>{
       if (e) menu(i,svg,e.clientX,e.clientY);
+      else if (edit) edit.pick(i);
       else select(i);
     });
+    repaint();
     const isolate = button("Isolate",()=>{ isolated=!isolated; render(); },isolated);
-    isolate.disabled = !current;
+    isolate.disabled = !current || !!edit;
     get(".scene .legend")?.remove();
-    controls.replaceChildren(isolate,button("−",()=>view.scale(.8)),button("Fit",()=>view.fit(graph.items)),
+    controls.replaceChildren(isolate,button("−",()=>view.scale(.8)),button("Fit",fit),
       button("+",()=>view.scale(1.25)),...graph.layers.map(layer=>{
         const b = button(layer,()=>{
           if (hidden.has(layer)) hidden.delete(layer); else hidden.add(layer);
@@ -209,6 +284,11 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     message.textContent = empty?"No supported copper":"Show a copper layer to inspect the board";
     note.textContent = [...(removed?["Simulated cut on "+removed.net+" · source unchanged"]:[]),
       ...graph.warnings,"Same-net geometry only"].join(" · ");
+    if (!generated) note.textContent+=" · Inspection only · no generation receipt";
+    if (edit) {
+      note.textContent="P preview · V via · Ctrl/⌘ Z undo · Esc cancel"+(hidden.size?" · Hidden layers excluded from drawing":"");
+      return;
+    }
     if (!current) return;
     if (groups.size) {
       const legend = line("","div","legend");
@@ -249,6 +329,12 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       }
     }
     summary.querySelector("button")?.classList.add("cut-action");
+    const startPad=activePad();
+    if (startPad && destination(startPad)) {
+      const start=button("Route from pad",()=>begin(startPad));
+      start.setAttribute("aria-keyshortcuts","R");
+      summary.append(start,line("R on the drawing starts at "+label(startPad),"small"));
+    }
     details.append(summary);
     if (current.pads.length>=2) {
       const endpoint = (first:boolean) => {
@@ -300,7 +386,10 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     details.append(pins);
   }
 
-  async function load(file?:File, reloading=false) {
+  async function load(file?:File, reloading=false, practice=false) {
+    stop();
+    generated=undefined;
+    repaint();
     const ticket = request(projectId("copper"),++epoch,0);
     dismiss(false);
     if (!reloading) {
@@ -318,6 +407,16 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     status.textContent = reloading?"Refreshing…":"Loading…";
     try {
       if (file && file.size>4*1024*1024) throw Error("Board exceeds 4 MiB");
+      if (practice) {
+        const board=await exampleBoard(ticket.epoch);
+        if (ticket.epoch!==epoch || !dialog.open) return;
+        graph=inspectCopper(board.board);
+        generated=board;
+        status.textContent=revisionStatus();
+        fit();
+        begin(graph.nets.get("/SIGNAL")!.pads.find(p=>label(p)==="R8.2")!);
+        return;
+      }
       const bytes = file ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(demo);
       const result = await importProject(ticket,"board",new Map([["board.kicad_pcb",bytes]]));
       if (ticket.epoch!==epoch) return;
@@ -373,13 +472,24 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
     if (file) void load(file);
   };
   refresh.onclick = ()=>void load(source,true);
+  get(".practice").onclick = ()=>void load(undefined,false,true);
   get(".example").onclick = ()=>void load();
   get(".close").onclick = ()=>dialog.close();
   search.oninput = filter;
   dialog.onpointerdown = e=>{ if (!popup.contains(e.target as Node)) dismiss(false); };
   dialog.onkeydown = e=>{
     e.stopPropagation();
-    if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.isComposing || e.altKey) return;
+    if (popup.hidden && edit && e.key==="Escape") {
+      e.preventDefault();
+      cancel();
+      return;
+    }
+    if (popup.hidden && !(e.target instanceof HTMLInputElement) && edit?.key(e)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) return;
     if (!popup.hidden) {
       if (e.key==="Escape" || e.key==="Tab") { e.preventDefault(); dismiss(); }
       else if (["ArrowDown","ArrowUp","Home","End"].includes(e.key)) {
@@ -405,14 +515,20 @@ export function openCopper(onProbe?: (item:Copper)=>void) {
       if (e.key==="Escape" && search.value) { e.preventDefault(); search.value=""; filter(); }
       return;
     }
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.target===svg && !edit && e.key.toLowerCase()==="r") {
+      const start=activePad();
+      if (start) begin(start);
+    }
     if (e.key==="/") { e.preventDefault(); search.focus(); }
     if (e.key==="+" || e.key==="=" || e.key==="-") view.scale(e.key==="-"?.8:1.25);
-    if (e.key==="0" && graph) view.fit(graph.items);
+    if (e.key==="0") fit();
   };
   const resize = ()=>dismiss();
   window.addEventListener("resize",resize);
   dialog.onclose = ()=>{
     epoch++;
+    stop();
     window.removeEventListener("resize",resize);
     dialog.remove();
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
