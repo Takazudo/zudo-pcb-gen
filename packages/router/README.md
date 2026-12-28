@@ -62,3 +62,24 @@ console.log((await route(next, previous)).provenance);
 
 Run `node --test packages/router/*.test.ts` for the two synthetic examples,
 tamper and clearance controls, detour and gesture races.
+
+## Remaining viewer integration
+
+The library is ready for a host adapter. Issue #9 still needs application
+commands in `apps/viewer/src/viewer.client.tsx` and drawing interaction in
+`apps/viewer/src/features/copper`. These paths are owned outside this
+package. Coordinate with the viewer owner before editing them. The current
+copper inspector can open an imported board without the trusted generation
+receipt, author bytes and layout required by this API. Keep that case
+read-only and explain why routing is unavailable.
+
+For a reviewed generated snapshot, expose the active net, start and end
+pad, rule fields, through-via toggle and explicit preview in the inspector.
+Use the same commands for pointer, menu and keyboard actions. Draw proposed
+copper separately, indicate blockers and unfinished nets, and support undo,
+redo, Escape and focus restoration. Discard the gesture on refresh, check
+the request before showing any result and retain the original snapshot
+until explicit acceptance. Preserve the camera, layers and surviving
+selections. A write-back needs a separately authorized conflict-safe host
+operation. Verify both built routes at narrow and desktop widths with
+synthetic fixtures, browser interaction checks and separate visual review.

@@ -1,7 +1,8 @@
 // Independent, strict readback of the KiCad 10 X2 and metric drill subset
 // emitted for the two reviewed recipes. No inference from net labels alone.
 import { mmToNm } from "../contracts/index.ts";
-import type { Generation } from "../board-generator/index.ts";
+import type { Board } from "../kicad/index.ts";
+import type { Layout } from "../board-generator/index.ts";
 
 const plots = [
   ["F_Cu.gtl", "Copper,L1,Top"], ["B_Cu.gbl", "Copper,L2,Bot"],
@@ -24,16 +25,23 @@ function equalRows(actual: unknown[], expected: unknown[], label: string) {
   check(key(actual) === key(expected), label);
 }
 
-function plot(lines: string[], purpose: string, project: string, version: string) {
+export function camNames(project: string) {
+  return [...plots.map(([suffix]) => project + "-" + suffix), project + "-job.gbrjob", project + ".drl"];
+}
+
+function plot(lines: string[], purpose: string, project: string, guid: string, version: string) {
   const mask = purpose.startsWith("SolderMask");
   const profile = purpose === "Profile";
   const fn = profile ? "Profile,NP" : purpose.replace("SolderMask", "Soldermask");
   const polarity = mask ? "Negative" : "Positive";
-  const commands = lines.filter(s => !/^G04 [^*]*\*$/.test(s));
+  const commands = lines.filter(s => ![
+    "G04 APERTURE LIST*", "G04 APERTURE END LIST*",
+    "G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*",
+  ].includes(s) && !/^G04 Created by KiCad \(PCBNEW 10\.0\.\d+(\+\d+)?\) date \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\*$/.test(s));
   let i = 0;
   check(commands[i++] === "%TF.GenerationSoftware,KiCad,Pcbnew," + version + "*%" &&
-    /^%TF\.CreationDate,[^*]+\*%$/.test(commands[i++]!) &&
-    commands[i++]?.startsWith("%TF.ProjectId," + project + ",") &&
+    /^%TF\.CreationDate,\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)\*%$/.test(commands[i++]!) &&
+    commands[i++] === "%TF.ProjectId," + project + "," + guid + ",rev?*%" &&
     commands[i++] === "%TF.SameCoordinates,Original*%" &&
     commands[i++] === "%TF.FileFunction," + fn + "*%" &&
     (profile || commands[i++] === "%TF.FilePolarity," + polarity + "*%") &&
@@ -45,20 +53,22 @@ function plot(lines: string[], purpose: string, project: string, version: string
   for (const s of commands.slice(i)) {
     if (/^%TA\.AperFunction,(SMDPad,CuDef|ViaPad|Conductor|Profile)\*%$/.test(s)) continue;
     if (s === "%TD*%") { net = ""; owner = ""; continue; }
-    const add = /^%ADD(\d+)([CR]),([\d.]+)(?:X([\d.]+))?\*%$/.exec(s);
+    const add = /^%ADD([1-9]\d{1,2})([CR]),([\d.]+)(?:X([\d.]+))?\*%$/.exec(s);
     if (add) {
       check(!apertures.has(add[1]!) && (add[2] === "R") === !!add[4], "aperture definition");
       apertures.set(add[1]!, [add[2]!, mmToNm(add[3]!), mmToNm(add[4] ?? add[3]!)]);
       continue;
     }
-    const select = /^D(\d+)\*$/.exec(s);
+    const select = /^D([1-9]\d{1,2})\*$/.exec(s);
     if (select) {
       tool = apertures.get(select[1]!);
       check(tool, "aperture selection");
       continue;
     }
-    const attr = /^%TO\.([NPC]),([^*]+)\*%$/.exec(s);
+    const attr = /^%TO\.([NPC]),([A-Z0-9/,]+)\*%$/.exec(s);
     if (attr) {
+      check(attr[1] === "N" ? /^\/[A-Z]+$/.test(attr[2]!) :
+        attr[1] === "P" ? /^[A-Z]+\d+,\d+$/.test(attr[2]!) : /^[A-Z]+\d+$/.test(attr[2]!), "object attribute");
       if (attr[1] === "N") net = attr[2]!;
       else owner = attr[1] + "," + attr[2];
       continue;
@@ -104,21 +114,26 @@ function drill(lines: string[]) {
   return hits;
 }
 
-export function readCam(data: Generation, files: ReadonlyMap<string, Uint8Array>, version: string) {
+type Reference = { board: Board; layout: Pick<Layout, "outline">; compilation: { circuit: { project: string } } };
+export function readCam(data: Reference, files: ReadonlyMap<string, Uint8Array>, version: string) {
   const { board, compilation, layout } = data;
   const project = compilation.circuit.project;
   function read(name: string) {
     const bytes = files.get(project + name);
     check(bytes && bytes.length > 0 && bytes.length <= 4_194_304, name);
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replaceAll("\r\n", "\n").trimEnd();
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+      .replaceAll("\r\n", "\n").replace(/\n$/, "");
+    check(!/[^\x20-\x7e\n]/.test(text), name + " encoding");
+    return text;
   }
   const job = JSON.parse(read("-job.gbrjob"));
   const producer = job.Header.GenerationSoftware;
   const specs = job.GeneralSpecs;
   check(files.size === plots.length + 2 && specs.LayerNumber === 2 &&
-    specs.ProjectId.Name === project && mmToNm(String(specs.BoardThickness)) === board.thickness &&
+    /^(divider|parallel)$/.test(project) && specs.ProjectId.Name === project && specs.ProjectId.Revision === "rev?" &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(specs.ProjectId.GUID) && mmToNm(String(specs.BoardThickness)) === board.thickness &&
     producer.Vendor === "KiCad" && producer.Application === "Pcbnew" &&
-    producer.Version.split("+")[0] === version && job.FilesAttributes.length === plots.length, "job");
+    /^10\.0\.\d+(\+\d+)?$/.test(producer.Version) && producer.Version.split("+")[0] === version && job.FilesAttributes.length === plots.length, "job");
   const [x, y] = [mmToNm(layout.outline.start[0]), mmToNm(layout.outline.start[1])];
   const [u, v] = [mmToNm(layout.outline.end[0]), mmToNm(layout.outline.end[1])];
   const edge: XY[] = [[x, y], [u, y], [u, v], [x, v], [x, y]];
@@ -128,7 +143,7 @@ export function readCam(data: Generation, files: ReadonlyMap<string, Uint8Array>
     return { ref: fp.ref, p, aperture };
   }));
   for (const [suffix, purpose] of plots) {
-    const { flashes, strokes, polarity } = plot(read("-" + suffix).split("\n"), purpose, project, producer.Version);
+    const { flashes, strokes, polarity } = plot(read("-" + suffix).split("\n"), purpose, project, specs.ProjectId.GUID, producer.Version);
     check(job.FilesAttributes.some((f: Record<string, unknown>) =>
       f.Path === project + "-" + suffix && f.FileFunction === purpose && f.FilePolarity === polarity), "job inventory");
     const expectedFlashes: Flash[] = [], expectedLines: Line[] = [];

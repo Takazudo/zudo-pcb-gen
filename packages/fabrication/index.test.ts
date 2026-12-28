@@ -1,10 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { example } from "../board-generator/examples.ts";
+import { authorize } from "./reviewed.ts";
+import { profileDigest } from "./evidence.ts";
 import { nm } from "../contracts/index.ts";
 import { assemblyFiles, comparePositions, preflight } from "./jlcpcb.ts";
 import { prepare } from "./recipes.ts";
 import { readCam } from "./cam.ts";
 import { sha, verify } from "./package.ts";
+
+test("authorization binds exact fixture bytes and placement, even for the same project name", () => {
+  for (const name of ["divider", "parallel"] as const) {
+    const source = example(name);
+    authorize(name, source);
+    const circuit = Buffer.concat([source.circuit, Buffer.from("\n")]);
+    assert.throws(() => authorize(name, { ...source, circuit }), /Unreviewed/);
+    assert.throws(() => authorize(name, { ...source, layout: { ...source.layout, segments: [] } }), /Unreviewed/);
+  }
+});
+
+test("CSV headers, column order and paired board order are mandatory", async () => {
+  const { board } = (await prepare("parallel")).candidate;
+  const files = assemblyFiles(board);
+  const positions = Buffer.from('Ref,Val,Package,PosX,PosY,Rot,Side\n"C4","100nF","C_Narrow",81.0,-97.0,180.0,top\n' +
+    '"R8","47k","R_Narrow",81.0,-82.0,0.0,top\n');
+  comparePositions(board, positions, files);
+  for (const key of ["bom", "cpl"] as const) {
+    const [header, first, second] = files[key].split("\r\n") as [string, string, string];
+    for (const invalid of [
+      [header.split(",").reverse().join(","), first, second], ["", first, second],
+      [header, second, first], [header, first, first],
+    ]) assert.throws(() => comparePositions(board, positions, { ...files, [key]: invalid.join("\r\n") + "\r\n" }), /mismatch/);
+  }
+  for (const replacement of ["180.0000001", "540.0", "0.0"]) {
+    const bad = Buffer.from(positions.toString().replace("180.0", replacement));
+    assert.throws(() => comparePositions(board, bad, files), /mismatch|decimal/);
+  }
+});
 
 test("assembly has one row per placed chip, explicit omissions and matching metric, CCW placement", async () => {
   const { board } = (await prepare("divider")).candidate;
@@ -28,6 +60,9 @@ test("assembly has one row per placed chip, explicit omissions and matching metr
 test("vendor profiles distinguish PCB from economic assembly and retain unresolved items", async () => {
   const { board } = (await prepare("divider")).candidate;
   const bare = preflight(board, "bare"), pcba = preflight(board, "economic");
+  assert.notEqual(profileDigest("bare"), profileDigest("economic"));
+  assert(Object.isFrozen(bare.profile) && Object.isFrozen(pcba.profile.thickness));
+  assert("fabrication" in pcba.profile && pcba.profile.fabrication === bare.profile);
   assert.deepEqual(bare.findings, []);
   assert.deepEqual(pcba.findings, []);
   assert(pcba.unresolved.length > bare.unresolved.length && !pcba.approved && !bare.approved);
@@ -59,8 +94,8 @@ function oracle() {
   function plot(name: string, role: string, body: string[] = []) {
     const polarity = role.startsWith("Solder") ? "Negative" : "Positive";
     inventory.push({ Path: "divider-" + name, FileFunction: role, FilePolarity: polarity });
-    add("-" + name, ["%TF.GenerationSoftware,KiCad,Pcbnew,10.0.9*%", "%TF.CreationDate,2026-12-28*%",
-      "%TF.ProjectId,divider,synthetic,rev?*%", "%TF.SameCoordinates,Original*%",
+    add("-" + name, ["%TF.GenerationSoftware,KiCad,Pcbnew,10.0.9*%", "%TF.CreationDate,2026-12-28T00:00:00Z*%",
+      "%TF.ProjectId,divider,64697669-6465-4722-9e6b-696361645f70,rev?*%", "%TF.SameCoordinates,Original*%",
       "%TF.FileFunction," + (role === "Profile" ? "Profile,NP" : role.replace("Mask", "mask")) + "*%",
       ...(role === "Profile" ? [] : ["%TF.FilePolarity," + polarity + "*%"]),
       "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", ...body, "M02*"].join("\n"));
@@ -78,7 +113,7 @@ function oracle() {
   plot("B_Silkscreen.gbo", "Legend,Bot");
   plot("Edge_Cuts.gm1", "Profile", ["%ADD10C,0.05*%", "D10*", "X100000000Y-60000000D02*",
     "X146000000Y-60000000D01*", "X146000000Y-96000000D01*", "X100000000Y-96000000D01*", "X100000000Y-60000000D01*"]);
-  add("-job.gbrjob", JSON.stringify({ GeneralSpecs: { ProjectId: { Name: "divider" }, BoardThickness: 1.6, LayerNumber: 2 },
+  add("-job.gbrjob", JSON.stringify({ GeneralSpecs: { ProjectId: { Name: "divider", GUID: "64697669-6465-4722-9e6b-696361645f70", Revision: "rev?" }, BoardThickness: 1.6, LayerNumber: 2 },
     Header: { GenerationSoftware: { Vendor: "KiCad", Application: "Pcbnew", Version: "10.0.9" } }, FilesAttributes: inventory }));
   add(".drl", ["M48", "; #@! TF.FileFunction,MixedPlating,1,2", "FMAT,2", "METRIC",
     "; #@! TA.AperFunction,Plated,PTH,ViaDrill", "T1C0.500", "%", "G90", "G05", "T1", "X125Y-71", "X125Y-81", "M30"].join("\n"));
@@ -91,6 +126,9 @@ test("independent X2 and Excellon readback catches copper, mask, profile, mode, 
   assert.deepEqual(readCam(candidate, files, "10.0.9"),
     { gerbers: 7, pads: 7, holes: 2, traces: 6, widthNm: 46e6, heightNm: 36e6 });
   for (const [suffix, before, after] of [
+    ["-F_Cu.gtl", "rev?*%", "rev?*%%LMX*%"], ["-F_Cu.gtl", "rev?*%", "rev?*%%LR90*%"],
+    ["-F_Cu.gtl", "rev?*%", "rev?*%%LS2*%"], ["-F_Cu.gtl", "rev?*%", "rev?*%%OFX1Y1*%"],
+    ["-F_Cu.gtl", "rev?*%", "rev?*%\n%LMY*%"], ["-F_Cu.gtl", "rev?*%", "rev?*%\r%LMY*%"],
     ["-F_Cu.gtl", "0.32", "0.31"], ["-F_Cu.gtl", "/IN", "/OUT"], ["-F_Cu.gtl", "D01*", "D02*"],
     ["-F_Cu.gtl", "G01*", "G02*"], ["-B_Cu.gbl", "L2,Bot", "L1,Top"], ["-B_Cu.gbl", "M02*", ""],
     ["-F_Mask.gts", "Negative", "Positive"], ["-F_Mask.gts", "1X1.5", "1X1.6"],

@@ -1,4 +1,4 @@
-import { nm, nmToMm } from "../contracts/index.ts";
+import { mmToNm, nm, nmToMm } from "../contracts/index.ts";
 import type { Board } from "../kicad/index.ts";
 import { obstacles, resolveRules } from "../router/rules.ts";
 
@@ -23,11 +23,19 @@ export const profiles = {
     thickness: [800_000, 1_000_000, 1_200_000, 1_600_000], side: "Top", quantity: 5,
   },
 } as const;
+for (const profile of Object.values(profiles)) {
+  Object.freeze(profile.sources);
+  Object.freeze(profile.maxSides);
+  Object.freeze(profile.thickness);
+  Object.freeze(profile);
+}
+Object.freeze(profiles);
 export type Mode = keyof typeof profiles;
 
 export function preflight(board: Board, mode: Mode) {
   if (mode !== "bare" && mode !== "economic") throw Error("Unknown profile");
-  const profile = profiles[mode], bare = profiles.bare;
+  const bare = profiles.bare;
+  const profile = mode === "bare" ? bare : { ...profiles.economic, fabrication: bare };
   const findings = new Set<string>();
   const [start, end] = board.outlines[0]!.points;
   const w = end!.x - start!.x, h = end!.y - start!.y;
@@ -81,19 +89,36 @@ export function assemblyFiles(board: Board) {
 // Read the independent native front-side placement export, including bare
 // test pads. Restrict the CSV dialect to the reviewed ASCII catalog.
 export function comparePositions(board: Board, bytes: Uint8Array, files: ReturnType<typeof assemblyFiles>) {
-  const lines = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimEnd().split(/\r?\n/);
+  const canonical = assemblyFiles(board);
+  if (files.bom !== canonical.bom || files.cpl !== canonical.cpl ||
+      JSON.stringify(files.excluded) !== JSON.stringify(canonical.excluded))
+    throw Error("Assembly header, order or content mismatch");
+  const lines = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+    .replace(/\r?\n$/, "").split(/\r?\n/);
   if (lines.shift() !== "Ref,Val,Package,PosX,PosY,Rot,Side" || lines.length !== board.footprints.length)
     throw Error("Incomplete position export");
-  const bom: string[] = [], cpl: string[] = [], excluded: string[] = [];
+  // Native rows may arrive in a different order. Bind every row by its
+  // unique reference, including the positions of omitted copper-only pads.
+  const pending = new Map(board.footprints.map(fp => [fp.ref, fp]));
+  const bom = ["Comment,Designator,Footprint"], cpl = ["Designator,Mid X,Mid Y,Layer,Rotation"];
+  const rows = new Map<string, { value: string; part: string; x: string; y: string; rotation: number }>();
   for (const line of lines) {
     const match = /^"([A-Z]+\d+)","([\w.+-]+)","(\w+)",(-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+),top$/.exec(line);
     if (!match) throw Error("Unsupported position row");
-    const [, ref, value, part, x, y, angle] = match;
-    if (part === "TestPad") { excluded.push(ref!); continue; }
-    bom.push([value, ref, part].join(","));
-    cpl.push([ref, Number(x), Number(y), "Top", (Number(angle) + 360) % 360].join(","));
+    const [, ref, value, part, rawX, rawY, angle] = match;
+    const fp = pending.get(ref);
+    const x = mmToNm(rawX!), y = mmToNm(rawY!), rotation = mmToNm(angle!);
+    if (!fp || !pending.delete(ref) || fp.value !== value || fp.library !== "ZudoSynthetic:" + part ||
+        x !== fp.anchor.x || y !== -fp.anchor.y || rotation !== (360_000_000 - fp.angle) % 360_000_000)
+      throw Error("Native placement mismatch");
+    if (part !== "TestPad") rows.set(ref!, { value: value!, part: part!, x: nmToMm(x), y: nmToMm(y), rotation: rotation / 1e6 });
   }
-  const rows = (text: string) => text.trimEnd().split("\r\n").slice(1).sort().join("\n");
-  if (rows(files.bom) !== bom.sort().join("\n") || rows(files.cpl) !== cpl.sort().join("\n") ||
-      excluded.sort().join() !== [...files.excluded].sort().join()) throw Error("Native placement mismatch");
+  for (const { ref } of board.footprints) {
+    const row = rows.get(ref!);
+    if (!row) continue;
+    bom.push([row.value, ref, row.part].join(","));
+    cpl.push([ref, row.x, row.y, "Top", row.rotation].join(","));
+  }
+  if (pending.size || files.bom !== bom.join("\r\n") + "\r\n" || files.cpl !== cpl.join("\r\n") + "\r\n")
+    throw Error("Native placement mismatch");
 }

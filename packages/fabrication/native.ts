@@ -6,15 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkVersion, inspectSynthetic } from "../kicad/native.ts";
+import { exportCommands, profileDigest } from "./evidence.ts";
 import { readCam } from "./cam.ts";
-import { assemblyFiles, comparePositions, preflight, profiles, type Mode } from "./jlcpcb.ts";
+import { assemblyFiles, comparePositions, preflight, type Mode } from "./jlcpcb.ts";
 import { sha, writePackage, type Check, type Files } from "./package.ts";
 import { prepare, type Recipe } from "./recipes.ts";
 
 const encode = (s: string) => Buffer.from(s, "utf8");
 const json = (data: unknown) => encode(JSON.stringify(data, null, 2) + "\n");
 const native = promisify(execFile);
-const layers = "F.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,Edge.Cuts";
 const expected = {
   divider: ["R1.1 /IN", "R1.2 /OUT", "R2.1 /OUT", "R2.2 /GND", "TP1.1 /IN", "TP2.1 /GND", "TP3.1 /OUT"],
   parallel: ["C4.1 /SIGNAL", "C4.2 /RETURN", "R8.1 /RETURN", "R8.2 /SIGNAL"],
@@ -35,19 +35,15 @@ async function exportCam(cli: string, version: string, pcb: string, inputs: File
     const run = async (args: string[]) => (await native(cli, args, { cwd, env, signal,
       timeout: 90_000, maxBuffer: 1_048_576 })).stdout;
     assert.equal(checkVersion((await run(["version"])).trim()), version);
-    const commands = [
-      ["pcb", "export", "gerbers", "--layers", layers, "--precision", "6", "-o", "cam/", pcb],
-      ["pcb", "export", "drill", "--format", "excellon", "--excellon-units", "mm", "-o", "cam/", pcb],
-    ];
-    if (mode === "economic") commands.push(
-      ["pcb", "export", "pos", "--format", "csv", "--units", "mm", "--side", "front", "-o", "positions.csv", pcb]);
+    const commands = exportCommands(pcb, mode);
     for (const name of [pcb, pcb.replace(/\.kicad_pcb$/, ".kicad_pro")])
       await writeFile(join(cwd, name), inputs.get(name)!, { flag: "wx" });
     for (const args of commands) {
       const help = await run([...args.slice(0, 3), "--help"]);
       for (const flag of args.filter(s => s.startsWith("--"))) assert(help.includes(flag), flag);
       await run(args);
-      assert.equal(sha(await readFile(join(cwd, pcb))), sha(inputs.get(pcb)!));
+      for (const name of [pcb, pcb.replace(/\.kicad_pcb$/, ".kicad_pro")])
+        assert.equal(sha(await readFile(join(cwd, name))), sha(inputs.get(name)!));
     }
     const files: Files = new Map();
     for (const entry of await readdir(join(cwd, "cam"), { withFileTypes: true })) {
@@ -76,10 +72,11 @@ export async function inspect(cli: string, name: Recipe, mode: Mode, directory: 
   assert.deepEqual(proof.logic.terminals.map(t => t.ref + "." + t.pin + " " + t.net).sort(), expected[name]);
   assert.deepEqual(proof.logic.parts.map(p => [p.ref, p.value, p.footprint]).sort(),
     board.footprints.map(p => [p.ref, p.value, p.library]).sort());
-  const context = { mode, route: digest, version: proof.version, profile: sha(json(profiles)) };
+  const context = { mode, route: digest, version: proof.version, profile: profileDigest(mode) };
   const cam = await exportCam(cli, proof.version, pcb.name, inputs, mode, signal);
   const readback = readCam(candidate, cam.files, proof.version);
   const files = new Map(cam.files);
+  files.set(pcb.name, inputs.get(pcb.name)!);
   const evidence: Partial<Record<Check, object>> = {};
   function passed(check: Check, file: string) { evidence[check] = { status: "passed", route: digest, file }; }
   files.set("route.json", json({ provenance, incomplete, layout: candidate.layout }));
@@ -92,7 +89,7 @@ export async function inspect(cli: string, name: Recipe, mode: Mode, directory: 
   for (const a of proof.artifacts) {
     assert.equal(a.status, 0);
     assert.equal(sha(a.bytes), a.generated.outputHash);
-    if (["erc.json", "drc.json", "logic.net"].includes(a.name)) files.set(a.name, a.bytes);
+    files.set(a.name === "svg/" + name + ".svg" ? "sheet.svg" : a.name, a.bytes);
   }
   passed("erc", "erc.json");
   passed("drc", "drc.json");

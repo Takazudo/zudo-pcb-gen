@@ -17,6 +17,8 @@ node packages/fabrication/verify-native.ts "$VERIFIED_KICAD_CLI" "$out/run"
 ```
 
 Require exit zero, both detached receipt lines and the completion line.
+The harness also tries to issue fresh receipts after changing the evidence
+in memory. Expect 16 rejected divider cases and 12 rejected RC cases.
 Keep the receipt lines separately from the output. Discard partial evidence
 after interruption. Native output includes timestamps and scratch paths,
 so compare measured properties across runs. Each package has its own
@@ -67,11 +69,30 @@ The catalog has synthetic package names and no validated vendor part IDs.
 
 ## Integrity
 
+[Reviewed inputs](reviewed.ts) pin raw circuit bytes and the original
+layout independently from the working fixture inventory. Before native
+execution the generated project file list, every input digest and the
+complete route record must also match the reviewed examples. A deliberate
+recipe change requires a fresh review of these pins, the imported input
+manifest and sheet UUID. No native execution is allowed for changed inputs.
+
+The package now includes the exact synthetic PCB and exported sheet.
+[Evidence validation](evidence.ts) checks the file inventory, command
+arguments, exit codes, version, input revision, report identities, ignored
+checks and terminal assignments before writing and again from disk. It
+reimports the pinned board, measures CAM geometry again and compares the
+entire preflight and readback results. Gerber project metadata must match
+the job GUID and finish on the same line. Additional transformations are
+unsupported. BOM and CPL use exact headers, CRLF and board footprint order.
+The native CSV is joined by unique reference and includes test-pad positions.
+
 Use [verify](package.ts) with a trusted detached receipt, an independently
 current context and the complete map of filename to bytes. Obtain the current
 route digest from a new `prepare` run, the current CLI version from the
-authorized binary, and the profile digest with
-`sha(JSON.stringify(profiles, null, 2) + "\n")`. Reconstructing current
+authorized binary, and the effective digest from
+[`profileDigest(mode)`](evidence.ts). The digest covers the assumptions
+and fabrication limits, plus assembly limits in economic mode. Older
+receipts lack this evidence and must be regenerated. Reconstructing current
 inputs or the trusted receipt from the package defeats drift detection.
 An altered artifact, stale context, failed check or missing evidence blocks
 verification. Hashes cannot authenticate a replaced receipt. Success means
