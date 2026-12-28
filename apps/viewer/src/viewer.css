@@ -86,3 +86,10 @@ dialog::backdrop { background:#04090fc9 }
 
 #workspace.scene { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) }
 #workspace.scene aside { display:none }
+#summary { font-size:.8125rem;color:var(--accent);margin-bottom:var(--gap);max-height:10rem;overflow:auto }
+#summary.warning { color:#ffbc87 }
+#checks { width:100%;min-width:0;background:var(--panel) }
+#checks h2 { margin-bottom:var(--gap) }
+#checks p { margin:0 0 var(--inset) }
+#stage [data-contact][data-probed] circle:first-of-type { fill:var(--accent);r:6px }
+#stage circle[data-probed] { stroke:var(--accent);fill:#22453f }

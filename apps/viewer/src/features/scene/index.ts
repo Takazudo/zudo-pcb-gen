@@ -1,8 +1,16 @@
 import { readScene, type Manifest, type Scene } from "../../../../../packages/scene/index.ts";
-import { home, paint } from "./render.ts";
+import { home, paint, type Marker } from "./render.ts";
+
+type ProjectScene = {
+  pcb:Blob; filename:string;
+  selection:()=>{net:string|undefined; markers:readonly Marker[]; description:string};
+  select:(net:string)=>void;
+  mode:(linked:boolean)=>void;
+};
 
 export function sceneView(manifest?:Manifest) {
   let scene:Scene|undefined, revision=0, camera=home(), parts=true, mask=true;
+  let project:ProjectScene|undefined, linked=false, loading=false;
   let selected:string|undefined, source="";
   const panel=document.createElement("div");
   panel.style.cssText="display:grid;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(8rem,1fr) auto;overflow:auto";
@@ -25,11 +33,20 @@ export function sceneView(manifest?:Manifest) {
   highlight.setAttribute("aria-label","Highlight PCB net");
   highlight.style.cssText="min-width:0;max-width:10rem;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:5px;font:inherit";
   highlight.hidden=true;
-  highlight.onchange=()=>{selected=highlight.value||undefined;redraw();};
+  function select(name:string) {
+    if (!scene) return;
+    selected=name||undefined;
+    if (linked) project?.select(name);
+    redraw();
+  }
+  highlight.onchange=()=>select(highlight.value);
   controls.append(highlight);
   panel.append(controls,canvas,status);
+  const probe=document.createElement("div");
   const redraw=()=>{
-    if (scene && context) paint(context,scene,camera,parts,mask,selected);
+    const selection=linked && scene ? project?.selection() : undefined;
+    probe.textContent=selection?.description??"";
+    if (scene && context) paint(context,scene,camera,parts,mask,selected,selection?.markers);
   };
   const observer=new ResizeObserver(redraw);
   function button(label:string,action:()=>void) {
@@ -40,6 +57,8 @@ export function sceneView(manifest?:Manifest) {
     return element;
   }
   const open=button("Open PCB",()=>file.click());
+  const back=button("Project PCB",()=>{canvas.focus(); showProject();});
+  back.hidden=true;
   controls.append(file);
   const zoom=(factor:number)=>{camera.zoom=Math.max(.25,Math.min(10,camera.zoom*factor));};
   const fit=()=>{camera=home();};
@@ -57,7 +76,7 @@ export function sceneView(manifest?:Manifest) {
   function states() {
     bodies.setAttribute("aria-pressed",String(parts));
     coating.setAttribute("aria-pressed",String(mask));
-    for (const item of controls.querySelectorAll("button")) item.disabled=item!==open && !scene;
+    for (const item of controls.querySelectorAll("button")) item.disabled=item!==open && item!==back && !scene;
     open.disabled=!context;
   }
   states();
@@ -65,15 +84,42 @@ export function sceneView(manifest?:Manifest) {
   message.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
   const dimensionsLabel=document.createElement("div");
   message.textContent="3D unavailable";
-  summary.textContent=context?"Open a local KiCad board to inspect it separately.":"Canvas rendering is disabled.";
-  status.append(message,dimensionsLabel,summary);
+
+  status.append(message,probe,dimensionsLabel,summary);
+  function reset() {
+    revision++;
+    scene=selected=undefined;
+    loading=linked=false;
+    parts=mask=true;
+    canvas.onpointermove=null;
+    canvas.width=0; // Discard pixels and the previous camera transform.
+    highlight.hidden=back.hidden=true;
+    highlight.replaceChildren();
+    message.title=message.textContent="3D unavailable";
+    dimensionsLabel.textContent=probe.textContent="";
+    summary.textContent=context?"No project board · Open PCB to inspect a separate board.":"Canvas rendering is disabled.";
+    states();
+  }
+  reset();
+  function showProject() {
+    if (!project || !context) return;
+    reset();
+    linked=true;
+    summary.textContent="Project PCB · "+project.filename;
+    project.mode(true);
+    void load(project.pcb,project.filename,project.selection().net);
+  }
   async function load(blob:Blob,label:string,net?:string) {
     const token=++revision;
+    loading=true;
     message.title=message.textContent="Loading board…";
     try {
       if (blob.size>16*1024*1024) throw Error("Preview limit is 16 MiB");
-      const next=await readScene(new Uint8Array(await blob.arrayBuffer()),manifest);
+      const bytes=new Uint8Array(await blob.arrayBuffer());
       if (token!==revision) return;
+      const next=await readScene(bytes,manifest);
+      if (token!==revision) return;
+      loading=false;
       // Empty-stage gestures have no board to frame. Preserve later inspection views.
       if (!scene) fit();
       scene=next;
@@ -83,6 +129,7 @@ export function sceneView(manifest?:Manifest) {
       if (!names.size && document.activeElement===highlight) canvas.focus();
       highlight.hidden=!names.size;
       const cleared=selected && !net;
+      if (linked) net=project?.selection().net;
       selected=net && names.has(net)?net:undefined;
       highlight.value=selected??"";
       const [x,y,u,v]=scene.bounds;
@@ -95,13 +142,20 @@ export function sceneView(manifest?:Manifest) {
       redraw();
     } catch (error) {
       if (token!==revision) return;
+      loading=false;
       message.title=message.textContent=(scene?"Stale · ":"3D unavailable · ")+(error instanceof Error?error.message:"Cannot read board")+(scene?" · Showing "+source:"");
     }
   }
   file.onchange=()=>{
     const board=file.files?.[0];
     file.value="";
-    if (board) void load(board,board.name);
+    if (!board || !panel.isConnected) return;
+    if (linked) {
+      reset();
+      back.hidden=false;
+      project?.mode(false);
+    }
+    void load(board,board.name);
   };
   function move(dx:number,dy:number,pan:boolean) {
     if (pan) {camera.x+=dx;camera.y+=dy;}
@@ -137,7 +191,7 @@ export function sceneView(manifest?:Manifest) {
   function handleKey(e:KeyboardEvent) {
     if (e.key==="Escape") {
       e.preventDefault();
-      selected=undefined;
+      select("");
       highlight.value="";
       canvas.focus();
       redraw();
@@ -161,12 +215,21 @@ export function sceneView(manifest?:Manifest) {
     return true;
   }
   return {
-    load,
+    load,reset,
+    sync() {
+      if (!linked || !scene) return;
+      const net=project?.selection().net;
+      highlight.value=net??"";
+      selected=highlight.value||undefined;
+      redraw();
+    },
     handleKey,
     available:!!context,
     open:()=>open.click(),
     focus:()=>canvas.focus({preventScroll:true}),
-    mount(stage:HTMLElement) {
+    mount(stage:HTMLElement,owner?:ProjectScene) {
+      project=owner;
+      if (project) showProject();
       releaseStage?.();
       const drag = stage.onpointerdown;
       stage.onpointerdown=null;
@@ -176,6 +239,8 @@ export function sceneView(manifest?:Manifest) {
       redraw();
     },
     detach() {
+      if (loading || project) reset();
+      project=undefined;
       releaseStage?.();
       releaseStage=undefined;
       observer.disconnect();

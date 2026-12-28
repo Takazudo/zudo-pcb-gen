@@ -188,7 +188,7 @@ function renderPage(sheet:CircuitSheet,selected:ObjectId|undefined,isolated:bool
 
 // The host owns a cursor per accepted snapshot. Share it across redraws of
 // that snapshot only. All navigation controls stay outside the zoomed SVG.
-export type PageCursor = { anchor?: ObjectId; revealSelection?: boolean };
+export type PageCursor = { contact?:ObjectId | undefined; anchor?: ObjectId; revealSelection?: boolean };
 
 export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false,cursor:PageCursor={}) {
   // A selection can remain in the inspector while browsing a different
@@ -199,7 +199,13 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   const totals = new Map<ObjectId,number>();
   for (const part of sheet.parts) for (const pin of part.pins)
     totals.set(pin.net,(totals.get(pin.net) ?? 0)+1);
-  if (pages.length<2) return renderPage(pages[0] ?? sheet,selected,isolated,totals);
+  function draw(page:CircuitSheet) {
+    const drawing=renderPage(page,selected,isolated,totals);
+    for (const pin of drawing.querySelectorAll<SVGElement>("[data-contact]"))
+      if (pin.dataset.contact===cursor.contact) pin.dataset.probed="true";
+    return drawing;
+  }
+  if (pages.length<2) return draw(pages[0] ?? sheet);
 
   const frame = document.createElement("div");
   frame.style.cssText = "width:100%;height:100%;min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr)";
@@ -235,7 +241,7 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   controls.append(previous,picker,next,legend);
   function show(index:number) {
     const active = pages[index]!;
-    const drawing = renderPage(active,selected,isolated,totals);
+    const drawing = draw(active);
     drawing.style.transform = viewport.querySelector("svg")?.style.transform ?? "";
     viewport.replaceChildren(drawing);
     cursor.anchor = active.parts[0]!.pins[0]!.id;

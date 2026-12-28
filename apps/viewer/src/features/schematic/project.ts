@@ -1,21 +1,32 @@
 import { readCircuit, sha256 } from "../../../../../packages/circuit/index.ts";
-import { projectId, revision, sourceId, type ObjectId, type Request } from "../../../../../packages/contracts/index.ts";
+import { objectId, projectId, revision, sameRevision, sourceId, type ObjectId, type Request, type Revision, type Snapshot } from "../../../../../packages/contracts/index.ts";
 import { importProject, type Board } from "../../../../../packages/kicad/index.ts";
 import { layout } from "../../../../../packages/schematic-layout/index.ts";
-import { generated, imported, pairBoard, type CircuitSheet } from "../../../../../packages/schematic-layout/source.ts";
+import { inspectCopper, type Inspection } from "../../../../../packages/connectivity/index.ts";
+import { compareParts, generated, imported, pairBoard, type CircuitSheet } from "../../../../../packages/schematic-layout/source.ts";
 import type { Drawing, Net, Pin, Project } from "../../../../../packages/ui/project.ts";
 
 // Only the accepted drawing can provide its own pin/land mapping. Never bind
 // by project title or net ID, both of which may recur on replacement.
-type Land = Pin & { terminal:ObjectId };
-type Binding = { sheet:CircuitSheet; lands:Map<ObjectId,Land[]> };
+type Land = Pin & { terminal:ObjectId; id:ObjectId; pad:Board["footprints"][number]["pads"][number] };
+type Binding = ReturnType<typeof projectDrawing> & {
+  ticket:Request; revision:Revision; pcb:Blob; filename:string;
+  graph:Inspection|undefined; unavailable:string;
+};
 const bindings = new WeakMap<Drawing,Binding>();
-export const bindingFor = (data?:Drawing) => data && bindings.get(data);
+export function bindingFor(snapshot?:Snapshot<Drawing>) {
+  if (!snapshot) return;
+  const bound = bindings.get(snapshot.data);
+  return bound && sameRevision(bound.revision,snapshot.revision) ? bound : undefined;
+}
 
-function projectDrawing(title:string,sheet:CircuitSheet,board:Board,local:boolean):Drawing {
+function projectDrawing(title:string,sheet:CircuitSheet,board:Board,local:boolean,revision:Revision) {
   // Reject invalid symbol and terminal identities before Session accepts the read.
   layout(sheet);
   const pair = pairBoard(sheet,board,local?"local":"exact");
+  const comparison = compareParts({sheet,revision},{board,revision});
+  const physical = new Map<ObjectId,string>(), logical = new Map<string,ObjectId>();
+  const byPad = new Map<string,Land>();
   const lands = new Map<ObjectId,Land[]>();
   const pads = board.footprints.flatMap(fp=>fp.pads).filter(pad=>pair.onSheet(pad));
   if (!pads.length || pads.length>8192) throw Error("Expected 1–8192 mapped board pads");
@@ -33,16 +44,21 @@ function projectDrawing(title:string,sheet:CircuitSheet,board:Board,local:boolea
     lands.set(id,[]);
   }
   for (const part of sheet.parts) for (const pin of part.pins) {
-    const points = pair.onBoard(pin).map(pad=>({
-      terminal:pin.id, label:part.ref+"."+pin.number, x:x(pad.centre.x), y:y(pad.centre.y),
-    }));
+    const points = pair.onBoard(pin).map(pad=>{
+      // The mapper has verified the actual assigned net (including local slash).
+      physical.set(pin.net,pad.net);
+      logical.set(pad.net,pin.net);
+      const land = {pad,id:pad.id!,terminal:pin.id,label:part.ref+"."+pin.number,
+        x:x(pad.centre.x),y:y(pad.centre.y)};
+      byPad.set(land.id,land);
+      return land;
+    });
     if (!points[0]) throw Error("Missing electrical pad");
     nets.get(pin.net)!.pins.push(points[0]);
     lands.get(pin.net)!.push(...points);
   }
   const data = {title,nets:[...nets.values()]};
-  bindings.set(data,{sheet,lands});
-  return data;
+  return {data,sheet,lands,byPad,physical,logical,pair,comparison};
 }
 
 // The file chooser authorizes exactly one group. No board or schematic is
@@ -75,9 +91,29 @@ async function readGroup(ticket:Request, files:readonly File[]) {
     origins.push({source:sourceId("netlist"),hash:await sha256(data),format:"netlist",formatVersion:"E"});
     sheet = imported(project,data);
   }
-  const data = projectDrawing(name,sheet,project.board,!!circuit);
+  const accepted = await revision(ticket,origins);
+  // UUID-less pads get a source-span identity scoped strictly to this group.
+  // Both projections use the same objects. Never use coordinates or labels.
+  const board = {...project.board,footprints:project.board.footprints.map(fp=>({
+    ...fp,pads:fp.pads.map(pad=>{
+      if (pad.id) return pad;
+      if (!pad.origin.span) throw Error("Missing pad identity");
+      return {...pad,id:objectId("span:"+pad.origin.span[0])};
+    }),
+  }))};
+  const projection = projectDrawing(name,sheet,board,!!circuit,accepted);
+  const {data} = projection;
+  let graph:Inspection|undefined, unavailable="";
+  try {
+    if (pcb.size>4*1024*1024) throw Error("Board exceeds 4 MiB");
+    graph=inspectCopper(board,result.diagnostics,project.documents.get(pcb.name));
+  } catch (error) {
+    unavailable=error instanceof Error ? error.message : "Cannot inspect copper";
+  }
+  bindings.set(data,{...projection,ticket,revision:accepted,filename:pcb.name,
+    pcb:new Blob([inputs.get(pcb.name)!]),graph,unavailable});
   return {ok:true as const,diagnostics:result.diagnostics,snapshot:{
-    contractVersion:1 as const,origins,revision:await revision(ticket,origins),data,
+    contractVersion:1 as const,origins,revision:accepted,data,
   }};
 }
 

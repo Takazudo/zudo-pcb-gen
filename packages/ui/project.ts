@@ -57,6 +57,7 @@ export class Session {
   selected: ObjectId | undefined;
   diagnostics: readonly Diagnostic[] = [];
   status = "";
+  current = false;
   private epoch = 0;
   private sequence = 0;
   private controller?: AbortController;
@@ -74,6 +75,7 @@ export class Session {
   }
 
   dispose() {
+    this.current = false;
     this.epoch++;
     this.controller?.abort();
     this.stop?.();
@@ -87,6 +89,7 @@ export class Session {
     const active = () => this.epoch === ticket.epoch && this.sequence === ticket.sequence;
     this.controller?.abort();
     this.controller = new AbortController();
+    this.current = false;
     this.status = this.snapshot ? "Refreshing…" : "Loading…";
     this.diagnostics = [];
     this.changed();
@@ -103,6 +106,7 @@ export class Session {
       const removed = this.selected && !objects.has(this.selected);
       if (removed) this.selected = undefined;
       this.snapshot = next;
+      this.current = true;
       this.status = removed ? "Selection removed" : "Current";
     } catch (error) {
       if (!active()) return;
