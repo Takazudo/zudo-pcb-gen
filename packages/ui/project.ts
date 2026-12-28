@@ -62,7 +62,7 @@ export class Session {
   private sequence = 0;
   private controller?: AbortController;
   private stop: (() => void) | undefined;
-  changed = () => {};
+  changed: (phase:"reading"|"settled")=>void = () => {};
 
   open(project: Project) {
     this.dispose();
@@ -92,7 +92,7 @@ export class Session {
     this.current = false;
     this.status = this.snapshot ? "Refreshing…" : "Loading…";
     this.diagnostics = [];
-    this.changed();
+    this.changed("reading");
     try {
       const result = await project.read(ticket, this.controller.signal);
       if (!active()) return;
@@ -113,6 +113,6 @@ export class Session {
       this.status = (this.snapshot ? "Stale · " : "Invalid · ") +
         (error instanceof Error ? error.message : "Read failed");
     }
-    this.changed();
+    this.changed("settled");
   }
 }

@@ -27,7 +27,7 @@ type ProjectCopper = {
   select:(net:string,pad?:string)=>void;
 };
 
-export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper) {
+export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper, fallback?:()=>HTMLElement|SVGElement) {
   if (document.querySelector("dialog.copper[open]")) return;
   const opener = document.activeElement;
   const dialog = document.createElement("dialog");
@@ -71,6 +71,7 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
   const popup = get(".popup");
   let graph: Inspection | undefined, epoch = 0, selected = "", net = "", from = "", to = "", cut = "";
   let source: File | undefined;
+  let independent=false;
   let isolated = false, pathOnly = false;
   const hidden = new Set<string>();
   const panel=get(".editor");
@@ -410,6 +411,7 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
 
   async function load(file?:File, reloading=false, practice=false, bound=false) {
     if (!dialog.open) return;
+    independent=!bound;
     back.hidden=!project || bound;
     stop();
     generated=undefined;
@@ -582,7 +584,9 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
     stop();
     window.removeEventListener("resize",resize);
     dialog.remove();
-    if (!document.querySelector("dialog[open]") && (opener instanceof HTMLElement || opener instanceof SVGElement) && opener.isConnected) opener.focus();
+    if (document.querySelector("dialog[open]")) return;
+    if ((opener instanceof HTMLElement || opener instanceof SVGElement) && opener.isConnected) opener.focus();
+    else fallback?.().focus({preventScroll:true});
   };
   document.body.append(dialog);
   dialog.showModal();
@@ -592,4 +596,13 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
     status.textContent="No project board · Open PCB, Example and Route RC are separate tools.";
     message.textContent="Open a PCB or choose an example";
   }
+  return {
+    dialog,
+    offer(next?:ProjectCopper) {
+      if (!dialog.open) return;
+      project=next;
+      if (independent) back.hidden=!project;
+      else if (project) void load(undefined,false,false,true);
+    },
+  };
 }

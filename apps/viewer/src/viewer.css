@@ -88,6 +88,7 @@ dialog::backdrop { background:#04090fc9 }
 #workspace.scene aside { display:none }
 #summary { font-size:.8125rem;color:var(--accent);margin-bottom:var(--gap);max-height:10rem;overflow:auto }
 #summary.warning { color:#ffbc87 }
+#stage:has(> #checks) { touch-action:pan-y }
 #checks { width:100%;min-width:0;background:var(--panel) }
 #checks h2 { margin-bottom:var(--gap) }
 #checks p { margin:0 0 var(--inset) }

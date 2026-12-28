@@ -10,7 +10,7 @@ type ProjectScene = {
 
 export function sceneView(manifest?:Manifest) {
   let scene:Scene|undefined, revision=0, camera=home(), parts=true, mask=true;
-  let project:ProjectScene|undefined, linked=false, loading=false;
+  let project:ProjectScene|undefined, linked=false, loading=false, manual=false;
   let selected:string|undefined, source="";
   const panel=document.createElement("div");
   panel.style.cssText="display:grid;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(8rem,1fr) auto;overflow:auto";
@@ -45,8 +45,9 @@ export function sceneView(manifest?:Manifest) {
   const probe=document.createElement("div");
   const redraw=()=>{
     const selection=linked && scene ? project?.selection() : undefined;
-    probe.textContent=selection?.description??"";
-    if (scene && context) paint(context,scene,camera,parts,mask,selected,selection?.markers);
+    const sameNet=selection?.net===selected;
+    probe.textContent=selection?.net && !sameNet ? "" : selection?.description??"";
+    if (scene && context) paint(context,scene,camera,parts,mask,selected,sameNet ? selection?.markers : []);
   };
   const observer=new ResizeObserver(redraw);
   function button(label:string,action:()=>void) {
@@ -89,7 +90,7 @@ export function sceneView(manifest?:Manifest) {
   function reset() {
     revision++;
     scene=selected=undefined;
-    loading=linked=false;
+    loading=linked=manual=false;
     parts=mask=true;
     canvas.onpointermove=null;
     canvas.width=0; // Discard pixels and the previous camera transform.
@@ -155,6 +156,8 @@ export function sceneView(manifest?:Manifest) {
       back.hidden=false;
       project?.mode(false);
     }
+    manual=true;
+    if (!scene) summary.textContent="Separate PCB";
     void load(board,board.name);
   };
   function move(dx:number,dy:number,pan:boolean) {
@@ -216,6 +219,11 @@ export function sceneView(manifest?:Manifest) {
   }
   return {
     load,reset,
+    get manual() { return manual && panel.isConnected; },
+    offer(owner?:ProjectScene) {
+      project=owner;
+      back.hidden=!owner;
+    },
     sync() {
       if (!linked || !scene) return;
       const net=project?.selection().net;
@@ -227,9 +235,10 @@ export function sceneView(manifest?:Manifest) {
     available:!!context,
     open:()=>open.click(),
     focus:()=>canvas.focus({preventScroll:true}),
-    mount(stage:HTMLElement,owner?:ProjectScene) {
+    mount(stage:HTMLElement,owner?:ProjectScene,reason?:string) {
       project=owner;
       if (project) showProject();
+      else if (reason && context) summary.textContent=reason;
       releaseStage?.();
       const drag = stage.onpointerdown;
       stage.onpointerdown=null;

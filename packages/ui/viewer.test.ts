@@ -65,6 +65,11 @@ async function verifyRoute(surface:string, offline:boolean) {
       assert.equal(await loc("#stage").evaluate(e=>e.getBoundingClientRect().left===0),width<=820);
       if (surface==="paired" || surface==="copper" || surface==="scene" || surface==="routing") {
         await (surface==="paired" ? checkPair : surface==="routing" ? checkRouting : surface==="scene" ? checkScene : checkCopper)(page,shot);
+        if (surface==="paired" && width===390) {
+          await page.reload();
+          await loc("#stage svg").waitFor();
+          await checkToolChanges(page,shot);
+        }
         await page.close();
         assert.deepEqual(errors,[]);
         continue;
@@ -863,4 +868,146 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
   assert.equal(await dialog.locator(".details h3").innerText(),"/OUT");
   assert.match(await dialog.locator(".status").innerText(),/divider.kicad_pcb/);
   await close();
+}
+
+async function checkToolChanges(page:Page, shot:(name:string)=>Promise<void>) {
+  const l=(s:string)=>page.locator(s);
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true}).first();
+  const press=(key:string)=>page.keyboard.press(key);
+  const dialog=l("dialog.copper"), picker=l("#circuit-files"), stage=l("#stage");
+  const highlight=page.getByLabel("Highlight PCB net");
+  const close=async()=>{
+    await press("Escape");
+    await dialog.waitFor({state:"detached"});
+  };
+  const {files}=await compile("divider");
+  const pcb=Buffer.from(files[1]!.buffer).toString().replace('(net 0 "")',
+    '(net 0 "") (net 4 "SPARE") (segment (start 102 65) (end 105 65) (width 0.3) (layer "F.Cu") (net 4))');
+  const group=files.map(({name,buffer},i)=>({
+    name,mimeType:"application/octet-stream",buffer:i?Buffer.from(pcb):Buffer.from(buffer),
+  }));
+  const manual={...group[1]!,name:"manual.kicad_pcb",buffer:Buffer.from((await compile("parallel")).files[1]!.buffer)};
+  await picker.setInputFiles(group);
+  const pin=stage.locator("circle").filter({hasText:"R1.2"});
+  await pin.click();
+  await btn("3D").click();
+  await highlight.waitFor();
+  assert.match(await stage.innerText(),/R1\.2/);
+  await highlight.selectOption("SPARE");
+  const spare=await stage.innerText();
+  const pixels=()=>stage.locator("canvas").evaluate(c=>(c as HTMLCanvasElement).toDataURL());
+  const first=await pixels();
+  await shot("spare");
+  await highlight.selectOption("/IN");
+  await highlight.selectOption("SPARE");
+  const markerCleared=first===await pixels();
+  await btn("Board").click();
+  const cleared=await l("#details h3").count()===0;
+  await pin.click();
+  const opener=l('#nets [data-net="middle"]');
+  await opener.focus();
+  await press("c");
+  await btn("SPARE · 0").click();
+  await close();
+  const copperCleared=await l("#details h3").count()===0;
+  const focus=await opener.evaluate(e=>e===document.activeElement);
+  await shot("probe-return");
+  await pin.click();
+  const svg=stage.locator('g[data-net="middle"]');
+  await svg.focus();
+  await press("c");
+  await btn("/GND · 2").click();
+  await close();
+  const svgFocus=await svg.evaluate(e=>e===document.activeElement);
+  await btn("3D").click();
+  const openManual=async()=>{
+    await stage.locator("input").setInputFiles(manual);
+    await stage.getByText(manual.name,{exact:true}).waitFor();
+  };
+  await openManual();
+  await btn("3D").click();
+  await press("3");
+  const manualRetained=await stage.getByText(manual.name,{exact:true}).isVisible();
+  await btn("Board").click();
+  // Start a real group read. Only finish it after a newer explicit choice.
+  const delay=async()=>{
+    await page.evaluate(()=>{
+      const read=File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer=function(){
+        File.prototype.arrayBuffer=read;
+        return new Promise<ArrayBuffer>(resolve=>{
+          window.addEventListener("release-project",()=>resolve(read.call(this)),{once:true});
+        });
+      };
+    });
+    await picker.setInputFiles(group);
+    await l("output").filter({hasText:"Loading"}).waitFor();
+  };
+  const finish=async()=>{
+    await page.evaluate(()=>window.dispatchEvent(new Event("release-project")));
+    await l('#nets [data-net="middle"]').waitFor({state:"attached"});
+  };
+  await delay();
+  await btn("3D").click();
+  await openManual();
+  await finish();
+  const lateScene=await stage.getByText(manual.name,{exact:true}).isVisible();
+  await shot("manual-after-read");
+  if (lateScene) {
+    await btn("Project PCB").click();
+    await stage.getByText("divider.kicad_pcb",{exact:true}).waitFor();
+  }
+  await btn("Board").click();
+  await delay();
+  await btn("Copper inspector").click();
+  await btn("Route RC").click();
+  await dialog.locator(".editor").waitFor();
+  await finish();
+  const lateRoute=await dialog.locator(".editor").isVisible();
+  await shot("route-after-read");
+  if (lateRoute) {
+    await btn("Project PCB").click();
+    await dialog.locator(".status").filter({hasText:"divider.kicad_pcb"}).waitFor();
+    await close();
+  }
+  await picker.setInputFiles([group[0]!]);
+  await l("output").filter({hasText:"Invalid"}).waitFor();
+  const reason=await l("output").innerText();
+  await btn("3D").click();
+  const invalid=(await stage.innerText()).includes(reason);
+  await shot("invalid-project");
+  await btn("Board").click();
+  const {project,network}=await backplane();
+  await picker.setInputFiles([".kicad_sch",".kicad_pcb",".net"].map(ext=>({
+    name:"rack"+ext,mimeType:"application/octet-stream",
+    buffer:Buffer.from(ext===".net"?network!:project.original("rack"+ext)),
+  })));
+  await l("#summary").waitFor();
+  await btn("Checks").click();
+  const report=l("#checks");
+  const external=report.getByRole("heading",{name:"External checks"});
+  assert.ok(await report.evaluate(e=>e.scrollHeight>e.clientHeight));
+  const tab=await report.evaluate(e=>e.tabIndex===0 && document.activeElement===e);
+  const distance=()=>external.evaluate(e=>e.getBoundingClientRect().top-e.parentElement!.getBoundingClientRect().top);
+  assert.ok(await distance()>await report.evaluate(e=>e.clientHeight));
+  await report.hover();
+  await page.mouse.wheel(0,Math.round(await distance())-200);
+  await page.waitForFunction(()=>{
+    const el=document.querySelector("#checks")!;
+    const r=el.querySelectorAll("h2")[3]!.getBoundingClientRect(), box=el.getBoundingClientRect();
+    return r.top>=box.top && r.bottom<=box.bottom;
+  });
+  const wheel=await report.evaluate(e=>e.scrollTop>e.clientHeight);
+  const reached=await external.evaluate(e=>e.getBoundingClientRect().bottom<=innerHeight);
+  await shot("checks-scrolled");
+  const top=await report.evaluate(e=>e.scrollTop);
+  await press("ArrowDown");
+  await page.waitForFunction(y=>document.querySelector("#checks")!.scrollTop>y,top);
+  const keyboard=await report.evaluate((e,y)=>e.scrollTop>y,top);
+  await press("PageDown");
+  await page.waitForFunction(y=>document.querySelector("#checks")!.scrollTop>y+100,top);
+  const observations={markerCleared,cleared,copperCleared,focus,svgFocus,manualRetained,lateScene,lateRoute,
+    invalid,wheel,tab,keyboard,reached,staleLabel:spare.includes("R1.2")};
+  assert.deepEqual(observations,{markerCleared:true,cleared:true,copperCleared:true,focus:true,svgFocus:true,
+    manualRetained:true,lateScene:true,lateRoute:true,invalid:true,wheel:true,tab:true,keyboard:true,reached:true,staleLabel:false});
 }
