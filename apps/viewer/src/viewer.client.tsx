@@ -101,6 +101,11 @@ function list() {
   const query = search.value.trim().toLowerCase();
   const matches = nets().filter(net => [net.name, ...net.pins.map(pin => pin.label)]
     .some(text => text.toLowerCase().includes(query)));
+  // Rank the unique logical terminal first for both the list and Enter.
+  // Repeated physical lands of a single pin are counted only once.
+  const exact = matches.flatMap(net => net.pins.filter(pin =>
+    pin.label.toLowerCase()===query).map(()=>net));
+  if (exact.length===1) matches.unshift(...matches.splice(matches.indexOf(exact[0]!),1));
   el("nets").replaceChildren(...matches.map(netButton));
   if (!matches.length) el("nets").append(node("p", query ? "No matches" : "No nets"));
 }
@@ -117,6 +122,8 @@ function transform() {
   if (drawing) drawing.style.transform = "translate("+x+"px,"+y+"px) scale("+zoom+")";
   command("fit").textContent = Math.round(zoom*100) + "%";
 }
+// Keep guides clickable, with a single focusable owner per net.
+const guideOwners = new WeakMap<Element,SVGElement>();
 function draw() {
   preview.detach();
   stage.replaceChildren();
@@ -147,6 +154,9 @@ function draw() {
   if (!circuit) for (const x of [30,610]) for (const y of [30,370])
     frame.append(svg("circle",{cx:x,cy:y,r:12,fill:"#101b26",stroke:"#70958d","stroke-width":5}));
   const dense = circuit && circuit.sheet.parts.length>12;
+  // All projected guides must paint below every terminal, regardless of net order.
+  const guides = svg("g",{"aria-hidden":"true"});
+  if (circuit) frame.append(guides);
   let count = 0;
   nets().forEach(net => {
     const selected = session.selected === net.id;
@@ -159,8 +169,14 @@ function draw() {
     if (circuit) group.style.setProperty("--layer","var(--accent)");
     else group.setAttribute("data-layer",net.layer);
     group.append(svg("title",{},net.name));
-    group.append(svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
-      fill:"none",stroke:"currentColor","stroke-width":dense?2:10,"stroke-linejoin":"round" }));
+    const guide = svg("polyline", { points:pins.map(p => p.x+","+p.y).join(" "),
+      fill:"none",stroke:"currentColor","stroke-width":dense?2:10,"stroke-linejoin":"round" });
+    if (circuit) {
+      guide.setAttribute("color",selected ? "#ffe477" : "var(--accent)");
+      guide.setAttribute("cursor","pointer");
+      guides.append(guide);
+      guideOwners.set(guide,group);
+    } else group.append(guide);
     for (const [index,pin] of pins.entries()) {
       const pad = svg("circle", { cx:pin.x, cy:pin.y, r:dense?3:16, fill:"#142330",
         stroke:"#edc383","stroke-width":dense?1:9 });
@@ -334,7 +350,8 @@ function run(action: string, id?: ObjectId, terminal?: ObjectId) {
 
 const terminalOf = (event:Event) =>
   (event.target as Element).closest<HTMLElement|SVGElement>("[data-terminal]")?.dataset.terminal as ObjectId | undefined;
-const item = (event: Event) => (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
+const item = (event: Event) => guideOwners.get(event.target as Element) ??
+  (event.target as Element).closest<HTMLElement|SVGElement>("[data-net]");
 document.addEventListener("pointerdown", event => {
   if (!popup.contains(event.target as Node)) dismiss(false);
 });

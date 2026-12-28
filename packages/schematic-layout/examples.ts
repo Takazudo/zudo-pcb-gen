@@ -65,23 +65,28 @@ export async function compile(name:"divider"|"parallel") {
 
 // A synthetic 64-port expander backplane. By default every header routes the same
 // eight signals. The navigation variant moves J64.1 from LINK[1] to LINK[2].
-export async function backplane(moveLastContact=false) {
+export async function backplane(variant:boolean|"crossing"|"prefix"=false) {
+  const number = (port:number,pin:number) => variant==="prefix" && port===64 && pin===2 ? 40 : pin;
   const ports = Array.from({length:64},(_,i)=>i+1);
   const lines = Array.from({length:8},(_,i)=>i+1);
   const sheet = `(kicad_sch (version 20250114) (uuid ${uuid(1)})
     ${ports.map(n=>`(symbol (uuid ${uuid(10*n)}) (lib_id "Lab:Header") (at ${n*10} 50 0)
       (property "Reference" "J${n}") (property "Value" "Link")
       (instances (project "rack" (path "/${uuid(1)}" (reference "J${n}") (unit 1))))
-      ${lines.map(i=>`(pin "${i}" (uuid ${uuid(10*n+i)}))`).join(" ")})`).join(" ")})`;
-  const signal = (port:number,pin:number) => moveLastContact && port===64 && pin===1 ? 2 : pin;
+      ${lines.map(i=>`(pin "${number(n,i)}" (uuid ${uuid(10*n+i)}))`).join(" ")})`).join(" ")})`;
+  const signal = (port:number,pin:number) => {
+    if (port===64 && pin===1 && variant==="crossing") return 8;
+    if (port===64 && pin===1 && variant===true) return 2;
+    return pin;
+  };
   const network = `(export (version E) (components
     ${ports.map(n=>`(comp (ref J${n}) (value Link) (sheetpath (tstamps "/")))`).join(" ")})
     (nets ${lines.map(i=>`(net (name "LINK[${i}]")
       ${ports.flatMap(n=>lines.filter(pin=>signal(n,pin)===i)
-        .map(pin=>`(node (ref J${n}) (pin ${pin}))`)).join(" ")})`).join(" ")}))`;
+        .map(pin=>`(node (ref J${n}) (pin ${number(n,pin)}))`)).join(" ")})`).join(" ")}))`;
   const pcb = `(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
     ${ports.map(n=>`(footprint "Lab:Header" (property "Reference" "J${n}") (layer "F.Cu") (at ${n*4} 0)
-      ${lines.map(i=>`(pad "${i}" smd rect (at 0 ${i*4}) (size 2 2) (layers "F.Cu") (net "LINK[${signal(n,i)}]"))`).join(" ")})`).join(" ")})`;
+      ${lines.map(i=>`(pad "${number(n,i)}" smd rect (at 0 ${i*4}) (size 2 2) (layers "F.Cu") (net "LINK[${signal(n,i)}]"))`).join(" ")})`).join(" ")})`;
   const result = await importProject(request(projectId("rack"),1,1),"rack",new Map([
     ["rack.kicad_sch",encode(sheet)],["rack.kicad_pcb",encode(pcb)],
   ]));
