@@ -526,9 +526,15 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   assert.equal(await tracks.count(),0);
   assert.ok(await focused());
   // The popup must target the clicked pad, even with another pad selected.
-  await pad("R8.1").dispatchEvent("contextmenu",{clientX:width-1,clientY:899});
+  // Playwright dispatchEvent creates a generic Event for contextmenu.
+  // Supply the bottom-right coordinates on a real MouseEvent.
+  await pad("R8.1").evaluate(el=>el.dispatchEvent(new MouseEvent("contextmenu",{
+    bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1,
+  })));
   const box=await menu.boundingBox();
-  assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=900);
+  assert.ok(box && box.x>=0 && box.y>=0);
+  const right=width-box.x-box.width, bottom=900-box.y-box.height;
+  assert.ok(right>=3 && right<=5 && bottom>=3 && bottom<=5);
   await shot("route-menu");
   await press("End");
   await press("Home");
