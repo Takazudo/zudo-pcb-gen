@@ -39,18 +39,22 @@ function pages(view) {
   // Version relative URLs and require the bytes of this specific view. A
   // stale CDN response or interrupted copy must not show another revision.
   files["index.html"] = files["index.html"]
-    .replace('href="./viewer.css"', 'integrity="' + sri(css) + '" href="./viewer.css?v=' + hash(css) + '"')
+    .replace('<link rel="stylesheet" href="./viewer.css">', "")
     .replace('<div id="viewer"></div>', '<div id="viewer" role="status">Unavailable · Check site assets</div>')
     .replace(reference, "")
     .replace('import {boot} from "./mount.js";' + boot, () => `
 const root = document.getElementById("viewer");
 let url;
 try {
-  const [response, module] = await Promise.all([
+  const [response, module, styles] = await Promise.all([
     fetch("./view.json?v=${hash(data)}", {cache:"no-store", integrity:"${sri(data)}"}),
-    fetch("./mount.js?v=${hash(js)}", {integrity:"${sri(js)}"})
+    fetch("./mount.js?v=${hash(js)}", {integrity:"${sri(js)}"}),
+    fetch("./viewer.css?v=${hash(css)}", {integrity:"${sri(css)}"})
   ]);
-  if (!response.ok || !module.ok || !document.querySelector("link[rel=stylesheet]").sheet) throw Error();
+  if (!response.ok || !module.ok || !styles.ok) throw Error();
+  const style = document.createElement("style");
+  style.textContent = await styles.text();
+  document.head.append(style);
   const data = await response.json();
   url = URL.createObjectURL(new Blob([await module.arrayBuffer()], {type:"text/javascript"}));
   const {mount} = await import(url);
