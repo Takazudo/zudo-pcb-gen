@@ -76,3 +76,92 @@ test("model visibility is a boolean, including missing model placeholders", asyn
   assert.deepEqual((await read(source)).models.map(m=>m.ref),["D1"]);
   await assert.rejects(read(source.replace("hide no","hide maybe")),/visibility/);
 });
+
+const identified=board.replace("(segment ", '(segment (uuid "1064a0ff-69af-486b-b48a-8bddca000057") ');
+const contour = (...edges:string[]) => read(identified.replace(/\(gr_rect .*/,
+  edges.map(edge=>'('+edge+' (layer "Edge.Cuts"))').join("\n")));
+const circle = "gr_circle (center 30 32) (end 33 36)";
+const rect = "gr_rect (start 10 20) (end 50 44)";
+
+test("mixed shuffled edges reverse the arc and preserve drills, units and trace identities", async ()=>{
+  const scene=await contour(circle,
+    "gr_line (start 10 20) (end 50 20)",
+    "gr_line (start 10 44) (end 50 44)",
+    "gr_arc (end 50 20) (start 50 44) (mid 62 32)",
+    "gr_line (start 10 44) (end 10 20)");
+  assert.deepEqual(scene.bounds,[10,20,62,44]);
+  assert.deepEqual(scene.outline.slice(0,2),[[10,20],[50,20]]);
+  assert.ok(scene.outline[2]![0]>50 && scene.outline[2]![1]>20);
+  assert.deepEqual(scene.outline.slice(-2),[[50,44],[10,44]]);
+  assert.equal(scene.cutouts.length,1);
+  assert.deepEqual(scene.cutouts[0]![0],[33,36]);
+  assert.ok(scene.cutouts[0]!.every(([x,y])=>Math.abs(Math.hypot(x-30,y-32)-5)<1e-9));
+  const original=await read(identified);
+  assert.ok(scene.traces[0]?.id);
+  assert.deepEqual(scene.holes,original.holes);
+  assert.deepEqual(scene.traces.map(t=>t.id),original.traces.map(t=>t.id));
+  assert.ok(scene.warnings.some(w=>w.includes("Curved outline")));
+});
+
+test("two arcs with shared endpoints, major arc and full circle preserve extrema", async ()=>{
+  const pair=await contour("gr_arc (start -5.25 1) (mid -2.25 -2) (end 0.75 1)",
+    "gr_arc (start -5.25 1) (mid -2.25 4) (end 0.75 1)");
+  assert.deepEqual(pair.bounds,[-5.25,-2,.75,4]);
+  assert.ok(pair.outline[1]![1]<1 && pair.outline.at(-1)![1]>1);
+  const major=await contour("gr_arc (start 5 0) (mid -5 0) (end 0 -5)",
+    "gr_line (start 5 0) (end 0 -5)");
+  assert.deepEqual(major.bounds,[-5,-5,5,5]);
+  assert.ok(major.outline[1]![1]>0);
+  assert.deepEqual((await contour(circle)).bounds,[25,27,35,37]);
+});
+
+test("closed mixed cutout and polygon with repeated closing point", async ()=>{
+  const scene=await contour("gr_line (start 20 25) (end 30 25)",rect,
+    "gr_arc (start 20 25) (mid 25 30) (end 30 25)",
+    "gr_poly (pts (xy 40 25) (xy 45 30) (xy 40 35) (xy 40 25))");
+  assert.equal(scene.cutouts.length,2);
+  assert.ok(scene.cutouts.some(loop=>loop.length===3));
+  assert.ok(scene.cutouts.some(loop=>loop.some(([x,y])=>x===25 && y===30)));
+});
+
+test("reject ambiguous, unsupported and oversized contours explicitly",async ()=>{
+  await assert.rejects(contour(rect,"gr_circle (center 60 32) (end 61 32)"),/Multiple outer/);
+  await assert.rejects(contour(rect,circle,"gr_circle (center 36 40) (end 39 44)"),/touching/);
+  await assert.rejects(contour(rect,circle,"gr_circle (center 30 32) (end 31 32)"),/Nested/);
+  await assert.rejects(contour(rect,"gr_circle (center 45 32) (end 50 32)"),/touching/);
+  await assert.rejects(contour("gr_poly (pts (xy 0 0) (xy 5 5) (xy 5 0) (xy 0 4))"),/Intersecting/);
+  await assert.rejects(contour("gr_arc (start 0 0) (mid 1 1) (end 2 2)"),/Degenerate/);
+  await assert.rejects(contour("gr_arc (start 0 0) (end 2 2)"),/Invalid outline/);
+  await assert.rejects(contour("gr_arc (start 0 0) (mid 1 0) (end 2 2)"),/Open/);
+  await assert.rejects(contour("gr_curve (pts (xy 0 0))"),/Unsupported board outline · gr_curve/);
+  await assert.rejects(contour("gr_circle (center 0 0) (end 50000 0)"),/vertex limit/);
+  await assert.rejects(contour(...Array(150).fill(circle)),/vertex limit/);
+});
+
+test("decimal outline degeneracy and contact use exact nanometres", async ()=>{
+  const line="gr_poly (pts (xy 3.2 9.6) (xy 6.4 19.2) (xy 9.6 28.8))";
+  const outer="gr_poly (pts (xy 3.2 9.6) (xy 9.6 28.8) (xy 96 0))";
+  const inner=(x:string)=>`gr_poly (pts (xy ${x} 19.2) (xy 32 16) (xy 32 19.2))`;
+  await assert.rejects(contour(line),/Degenerate/);
+  await assert.rejects(contour(outer,inner("6.4")),/touching/);
+  await assert.rejects(contour(outer,inner("6.399999")),/Intersecting/);
+  assert.equal((await contour(outer,inner("6.400001"))).cutouts.length,1);
+});
+
+test("tiny circles and semicircles respect the 15 degree step across the acos boundary", async ()=>{
+  for (const radius of [.004,.004999,.005,.005001]) {
+    for (const edges of [
+      [`gr_circle (center 0 0) (end ${radius} 0)`],
+      [`gr_arc (start ${radius} 0) (mid 0 ${radius}) (end -${radius} 0)`,
+        `gr_line (start -${radius} 0) (end ${radius} 0)`]
+    ]) {
+      const {outline}=await contour(...edges);
+      assert.ok(outline.length>=(edges.length===1?24:13));
+      const arc=edges.length===1?[...outline,outline[0]!]:outline;
+      for (let i=1;i<arc.length;i++) {
+        const [x,y]=arc[i-1]!, [u,v]=arc[i]!;
+        assert.ok(Math.hypot(x-u,y-v)<=2*radius*Math.sin(Math.PI/24)+1e-12);
+      }
+    }
+  }
+});

@@ -13,9 +13,9 @@ function point(x: number, y: number): XY {
 }
 const twice = (p: XY) => point(2*p.x,2*p.y);
 const same = (a: XY, b: XY) => a.x === b.x && a.y === b.y;
-const overlapping = (a: Bounds, b: Bounds) =>
+export const overlapping = (a: Bounds, b: Bounds) =>
   a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
-function bounds(points: XY[], r: number) {
+export function bounds(points: XY[], r: number) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const p of points) {
     left = Math.min(left,p.x-r); top = Math.min(top,p.y-r);
@@ -101,7 +101,7 @@ function near(p: XY,[a,b]: Edge,r: number,strict = false) {
   return strict ? delta<0n : delta<=0n;
 }
 
-function inside(p: XY, s: Shape) {
+export function inside(p: XY, s: Shape) {
   if (!s.closed) return false;
   let odd = false;
   for (const [a,b] of s.edges)
@@ -109,7 +109,7 @@ function inside(p: XY, s: Shape) {
   return odd;
 }
 
-function intersects(a: Shape,b: Shape) {
+export function intersects(a: Shape,b: Shape) {
   if (!overlapping(a,b)) return false;
   if (inside(a.edges[0]![0],b) || inside(b.edges[0]![0],a)) return true;
   const r = a.radius+b.radius;
@@ -127,7 +127,7 @@ function intersects(a: Shape,b: Shape) {
 }
 
 type Surface = { shape: Shape; bore?: Shape | undefined };
-function inBore(s: Shape, hole?: Shape) {
+export function inBore(s: Shape, hole?: Shape) {
   return hole && s.points.every(p => near(p,hole.edges[0]!,hole.radius-s.radius,true));
 }
 export function contact(a: Surface,b: Surface) {
