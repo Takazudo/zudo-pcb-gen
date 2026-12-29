@@ -65,6 +65,10 @@ export function compose(project: Project) {
   const names = new Map<string, string>();
   for (const block of project.blocks) {
     const d = lookup(project.circuits, block.circuit).data;
+    if (d.version === "2") {
+      check(!block.board && !block.assignments.some(a => a.value) && !block.ports.length,
+        "Circuit 2 is logical only. Remove board assignments and physical ports from " + block.id);
+    }
     for (const override of [...block.assignments,...block.refs]) lookup(d.components, override.id);
     if (block.board) lookup(project.boards, block.board);
     for (const net of d.nets) names.set(block.id + ":" + net.id, net.name);

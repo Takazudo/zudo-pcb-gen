@@ -2,7 +2,7 @@ import { indexObjects, nm, objectId, type ObjectId, type Revision } from "../con
 import { layout } from "../schematic-layout/index.ts";
 import { compareLinks, worldPoint, type Assembly, type Link, type Port } from "./assembly.ts";
 import { definitions, schematic } from "./identity.ts";
-import { lookup } from "./check.ts";
+import { check, lookup, unique } from "./check.ts";
 import type { Net, Part } from "./compose.ts";
 import { contacts, type BoardEntry, type Geometry } from "./physical.ts";
 import type { Sheet } from "./read.ts";
@@ -12,12 +12,53 @@ export type Base = {
   sheets: Sheet[]; inventory: BoardEntry[]; boards: Geometry[]; assembly: Assembly | null;
 };
 
-type Category = "freshness" | "correspondence" | "continuity" | "models" | "assembly" | "external" | "assignment";
+type Category = "intent" | "freshness" | "correspondence" | "continuity" | "models" | "assembly" | "external" | "assignment";
 type Finding = { category: Category; code: string; object: string; severity: "warning" | "info" | "error" };
 
-export function derive(base: Base) {
-  const { revision, parts, nets, ports, inventory, assembly } = base;
-  const symbols = definitions(parts);
+export type CircuitIntent = { id: string; version: "1" | "2"; unresolved: string[] };
+
+// Count real terminals across the whole source, never a board projection,
+// sheet or linked signal. The declaration alone decides which nets are open.
+function sourceIntent(parts: Part[], circuits?: CircuitIntent[]) {
+  const used = new Set(parts.map(p => p.circuit));
+  // View 1 has no intent table. Every source must still be complete.
+  circuits ??= [...used].map(id => ({ id, version: "1", unresolved: [] }));
+  unique(circuits.map(c => c.id), "circuit");
+  for (const c of circuits) {
+    check(used.has(c.id) && (c.version === "2" || !c.unresolved.length), "Invalid circuit intent");
+    unique(c.unresolved, "unresolved net");
+  }
+  const blocks = new Map<string, { circuit: CircuitIntent; counts: Map<string, number> }>();
+  for (const p of parts) {
+    const block = p.id.split(":")[0]!;
+    const entry = blocks.get(block) ?? { circuit: lookup(circuits, p.circuit), counts: new Map<string, number>() };
+    check(entry.circuit.version === "1" || !p.board, "Logical circuit has a board assignment");
+    for (const pin of p.pins) entry.counts.set(pin.source, (entry.counts.get(pin.source) ?? 0) + 1);
+    blocks.set(block, entry);
+  }
+  const unresolved = new Set<string>();
+  for (const [block, { circuit, counts }] of blocks) {
+    check(counts.size <= 32, "Too many source nets");
+    for (const id of circuit.unresolved) {
+      const source = block + ":" + id;
+      check(counts.has(source), "Unknown unresolved net");
+      unresolved.add(source);
+    }
+    for (const [source, count] of counts)
+      check(unresolved.has(source) ? count === 1 : count >= 2 && count <= 64, "Invalid source terminal count");
+  }
+  return unresolved;
+}
+
+export function derive(base: Base, circuits?: CircuitIntent[]) {
+  const { revision, parts, ports, inventory, assembly } = base;
+  const symbols = definitions(parts, base.nets);
+  const unresolved = sourceIntent(parts, circuits);
+  const nets: (Net & { status?: "unresolved" })[] = base.nets.map(n => {
+    if (!n.sources.some(s => unresolved.has(s))) return n;
+    check(n.board === null && n.sources.length === 1, "Invalid unresolved net scope");
+    return { ...n, status: "unresolved" };
+  });
   const { signals, occurrences } = schematic(parts,nets,ports,base.links);
   const diagnostics: Finding[] = [];
   const report = (category: Category, state: string, object: string, severity: Finding["severity"] = "warning") =>
@@ -33,7 +74,10 @@ export function derive(base: Base) {
     objects.push({ id: objectId(id), kind, owner });
   const boardId = (id: string | null) => id && "board:" + id;
   for (const signal of signals) add(signal.id, "signal");
-  for (const net of nets) add(net.id, "net", boardId(net.board));
+  for (const net of nets) {
+    add(net.id, "net", boardId(net.board));
+    if (net.status) report("intent", "unresolved", net.id);
+  }
   for (const part of parts) {
     add(part.id, "part", boardId(part.board));
     if (!part.board) report("assignment", "no-board", part.id);
@@ -97,9 +141,12 @@ export function derive(base: Base) {
   indexObjects(objects);
   const reverse = parts.map(part => ({ part: part.id, sheets: sheets.filter(s => s.parts.includes(part.id)).map(s => s.id),
     pins: part.pins.map(p => ({ pin: p.id, pads: pads.get(p.id) ?? [] })) }));
-  return { version: 1 as const, revision, parts: occurrences, symbols, signals, nets, sheets, inventory, boards, ports, links, assembly, objects, reverse, diagnostics };
+  const data = { revision, parts: occurrences, symbols, signals, nets, sheets, inventory, boards, ports, links, assembly, objects, reverse, diagnostics };
+  return circuits ? { version: 2 as const, circuits, ...data } : { version: 1 as const, ...data };
 }
-export type ViewV1 = ReturnType<typeof derive>;
+export type View = ReturnType<typeof derive>;
+export type ViewV1 = Extract<View, { version: 1 }>;
+export type ViewV2 = Extract<View, { version: 2 }>;
 
 export function presentation(sheets: Sheet[], parts: Part[]) {
   const used = new Set(sheets.flatMap(s => s.parts));

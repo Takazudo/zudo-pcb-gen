@@ -110,13 +110,18 @@ export async function inspect(input, ticket) {
       const project = await readProject(bytes.get("zpg.json"), bytes, ticket);
       const view = readView(JSON.stringify(toView(await compileProject(project))));
       const diagnostics = view.diagnostics.map(d => {
+        if (d.category === "intent") {
+          const net = view.nets.find(n => n.id === d.object);
+          const block = project.blocks.find(b => b.id === net.sources[0].split(":")[0]);
+          return { ...d, file: paths.get("circuit:" + block.circuit) };
+        }
         const board = view.boards.find(b => "board:" + b.id === d.object || b.nets.some(n => n.id === d.object));
         const file = board ? paths.get("board:" + board.id) :
           d.category === "assembly" && paths.has("assembly") ? "assembly.json" : "zpg.json";
         return { ...d, file };
       });
       const report = {
-        status: diagnostics.some(d => ["assignment", "continuity", "assembly"].includes(d.category)) ? "incomplete" : "valid",
+        status: diagnostics.some(d => ["intent", "assignment", "continuity", "assembly"].includes(d.category)) ? "incomplete" : "valid",
         revision: view.revision, native: "not-run", diagnostics,
         inputs: project.origins.map(({ source, hash }) => ({ source, file: paths.get(source), hash })),
         references: view.parts.map(({ id, ref, value, board }) => ({ id, ref, value, board })),

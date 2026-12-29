@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packProject } from "./pack-project.mjs";
@@ -95,6 +95,45 @@ function interruptBuild(signal) {
   assert.equal(result.status, 1, signal + " " + result.stdout + result.stderr);
   assert.match(result.stderr, /aborted/i);
   assert.doesNotMatch(result.stdout, /Built dist/);
+}
+
+function partialProject() {
+  const schema = json("schemas/circuit.schema.json");
+  assert.deepEqual(schema.oneOf.map(s => s.properties.version.enum), [["1"], ["2"]]);
+  assert.deepEqual(json("schemas/zpg.schema.json").properties.version.enum, [1, 2]);
+  const original = read("zpg.json"), manifest = JSON.parse(original);
+  const file = "circuits/draft.json";
+  manifest.version = 2;
+  manifest.circuits.push({ id: "logical", file });
+  manifest.blocks.push({ id: "draft", circuit: "logical" });
+  const complete = { ...json(circuit), version: "2", project: "logical" };
+  const partial = structuredClone(complete);
+  partial.components = partial.components.filter(p => p.id !== "input");
+  const net = partial.nets.find(n => n.id === "supply");
+  net.terminals = net.terminals.filter(t => t.component !== "input");
+  write("zpg.json", manifest);
+  write(file, partial);
+  assert.equal(validate(1).diagnostics[0].code, "circuit.shape");
+  net.status = "unresolved";
+  write(file, partial);
+  const report = validate();
+  assert.equal(report.status, "incomplete");
+  assert.deepEqual(validate(2, "--strict"), report);
+  assert.deepEqual(report.diagnostics.find(d => d.category === "intent"), {
+    category: "intent", code: "project.intent.unresolved", object: "net:_:draft:supply", severity: "warning", file,
+  });
+  assert.equal(report.references.length, 9);
+  assert.equal(report.native, "not-run");
+  assert.deepEqual(counts(report), { IN: 1, OUT: 1, GND: 1 });
+  build();
+  const view = readView(read("dist/view.json"));
+  assert.equal(view.version, 2);
+  assert.equal(view.inventory.length, 5);
+  cpSync(path("dist"), join(scratch, "partial"), { recursive: true });
+  write("zpg.json", original);
+  build();
+  console.log("PASS installed v2 normal, strict, invalid, build and unchanged v1 board");
+  return { file, partial, complete, manifest, view };
 }
 
 async function checks() {
@@ -215,7 +254,9 @@ async function checks() {
     build();
     clean();
   }
-  return { stale, data, moved };
+  const logical = partialProject();
+  clean();
+  return { stale, data, moved, logical };
 }
 
 try {

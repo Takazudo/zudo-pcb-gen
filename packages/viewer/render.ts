@@ -1,5 +1,5 @@
 import { rounded } from "../connectivity/geometry.ts";
-import type { ViewV1 } from "../project/view.ts";
+import type { View as ProjectView } from "../project/view.ts";
 import type { XYZ } from "../scene/index.ts";
 import { draw } from "../../apps/viewer/src/features/copper/drawing.ts";
 import { paint, type Camera, type Surface } from "../../apps/viewer/src/features/scene/render.ts";
@@ -24,7 +24,7 @@ function target(node:SVGElement, id:string, label:string, selected:boolean) {
   node.append(title);
 }
 
-export function schematic(data:ViewV1, sheet:ViewV1["sheets"][number], selected:Probe, cursor:PageCursor) {
+export function schematic(data:ProjectView, sheet:ProjectView["sheets"][number], selected:Probe, cursor:PageCursor) {
   const parts = sheet.parts.map(key => {
     const p = data.parts.find(p => p.id === key)!;
     return { ...p, ref:data.boards.length>1 ? p.ref+" · "+(p.board ?? p.id) : p.ref,
@@ -78,7 +78,7 @@ export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string
 
 // The guide is deliberately normalized per axis. Draw all wires below all
 // labels and terminals, and keep the label background out of hit testing.
-export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Probe) {
+export function guides(stage:HTMLElement, data:ProjectView, board:Board, selected:Probe) {
   const drawing = svg("svg",{viewBox:"0 0 720 480","aria-label":"Logical guides · normalized"});
   const fill="#103936";
   const frame=svg("rect",{x:40,y:40,width:640,height:400,rx:20,fill,stroke:"#508880"});
@@ -159,7 +159,7 @@ export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Pro
   drawing.setAttribute("viewBox",[0,top-40,720,bottom-top+80].join(" "));
 }
 
-export function localScene(data:ViewV1, board:Board) {
+export function localScene(data:ProjectView, board:Board) {
   const [x,y]=board.start, [u,v]=board.end;
   const thickness=mm(board.thickness);
   const traces:Surface["traces"][number][]=[];
@@ -195,6 +195,6 @@ export function markers(board:Board,selected:Probe) {
   }));
 }
 
-export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {
+export function scene(data:ProjectView, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {
   paint(ctx,localScene(data,board),camera,true,true,selected.net?.id,markers(board,selected));
 }

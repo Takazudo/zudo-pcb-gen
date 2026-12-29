@@ -43,7 +43,7 @@ archives. Rebuild the archives and update the lock together when upgrading.
 
 Open the printed loopback URL. Use `npm run dev -- --port 0` for a free port.
 The server exposes only the viewer, its stylesheet and module, a current
-ViewV1 at `/view.json`, and revision events at `/events`. Keep it local.
+portable view at `/view.json`, and revision events at `/events`. Keep it local.
 There is no file browser or write endpoint. The host reads zpg.json and
 its declared regular resources only, up to 256 KiB each. Links are refused.
 Restart dev if you replace the project root itself.
@@ -64,6 +64,21 @@ arrives. A different product ID starts a fresh view, even if IDs overlap.
 The [project format](project-format.md) describes optional schematic pages,
 unassigned parts and assembly. See the generated README and schemas directory
 for editor hints. Validate cross-file references with the CLI.
+
+## Inspect an unfinished circuit
+
+In a fresh divider demo, change zpg.json to numeric version `2`, remove
+the block's board field and set boards to `[]`. In circuits/divider.json
+set version to the string `"2"`. Remove the `input` testpoint component
+and its terminal from `supply`, keeping the `upper` terminal. Add
+`"status":"unresolved"` to that net. In Checks select the unresolved
+entry to inspect the known pin on the schematic.
+
+Normal validation reports incomplete and build succeeds. Strict validation
+exits 2. Removing the marker alone makes the source invalid and exits 1.
+Restore the component and terminal together with removing the marker to
+resolve the net. The block remains logical only. See the
+[version and migration rules](project-format.md#logical-authoring-in-project-2).
 
 ## Check and build
 
