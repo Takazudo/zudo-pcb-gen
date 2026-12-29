@@ -5,7 +5,7 @@ import { check, fields, freeze, id, list, lookup, match, member, parse, ref, sco
 import { localLabels, networks, type Net, type Part } from "./compose.ts";
 import { padId, placeholder, type BoardEntry, type Copper, type Geometry, type XY } from "./physical.ts";
 import { sheet } from "./read.ts";
-import { derive, type ViewV1 } from "./view.ts";
+import { derive, type CircuitIntent, type View } from "./view.ts";
 
 const signal = (v: unknown) => match(v, /^[A-Z][A-Z0-9_]{0,9}$/);
 function part(v: unknown): Part {
@@ -200,14 +200,19 @@ function same(a: unknown, b: unknown): boolean {
     Object.entries(a).every(([key,value]) => Object.hasOwn(b,key) && same(value,(b as Record<string,unknown>)[key]));
 }
 
-export function readView(input: unknown): ViewV1 {
+export function readView(input: unknown): View {
   if (typeof input === "string" || input instanceof Uint8Array) {
     check(input.length <= 32*1024*1024, "Oversized view");
     input = parse(input);
   }
   plain(input);
-  const v = fields(input, "version revision parts symbols signals nets sheets inventory boards ports links assembly objects reverse diagnostics");
-  check(v.version === 1, "Unsupported view version");
+  const v = fields(input, "version revision parts symbols signals nets sheets inventory boards ports links assembly objects reverse diagnostics", "circuits");
+  check(v.version === 1 || v.version === 2, "Unsupported view version");
+  const circuits = v.version === 2 ? list(v.circuits, 32, (value): CircuitIntent => {
+    const c = fields(value, "id version unresolved");
+    check(c.version === "1" || c.version === "2", "Invalid circuit version");
+    return { id: id(c.id), version: c.version, unresolved: list(c.unresolved, 32, id) };
+  }, 1) : undefined;
   const r = fields(v.revision, "project epoch sequence manifest");
   const revision = { ...request(projectId(id(r.project)),r.epoch as number,r.sequence as number),
     manifest: digest(r.manifest as string) };
@@ -229,7 +234,7 @@ export function readView(input: unknown): ViewV1 {
   const assembly = v.assembly === null ? null : readAssembly(v.assembly, false);
   const expected = networks(parts, ports, links);
   const nets = list(v.nets, expected.length, input => {
-    const n = fields(input, "id name board sources");
+    const n = fields(input, "id name board sources", circuits ? "status" : "");
     const row = lookup(expected, objectId(n.id as string));
     const pins = parts.flatMap(p => p.pins.filter(pin => pin.net === row.id));
     check(row.board === null || (pins.length >= 2 && pins.length <= 64), "Invalid terminal count");
@@ -250,7 +255,7 @@ export function readView(input: unknown): ViewV1 {
     return sheet({ id, title, parts });
   }, 1);
   check(parts.every(p => sheets.some(s => s.parts.includes(p.id))), "Hidden occurrence");
-  const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets });
+  const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets }, circuits);
   check(same(view,input), "Inconsistent view data or indices");
   return freeze(view);
 }

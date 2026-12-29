@@ -1,10 +1,10 @@
 import { sameRevision, type Revision } from "../contracts/index.ts";
 import { readView } from "../project/validate.ts";
-import type { ViewV1 } from "../project/view.ts";
+import type { View as ProjectView } from "../project/view.ts";
 import { inspector, type View } from "./inspector.ts";
 
 export type Options = {
-  data?: ViewV1;
+  data?: ProjectView;
   src?: string;
   board?: string;
   sheet?: string;
@@ -54,7 +54,7 @@ export function mount(root:HTMLElement, options:Options) {
     pending=undefined;
   }
   function accept(input:unknown, expected?:Revision) {
-    let data:ViewV1;
+    let data:ProjectView;
     try { data=readView(input); } catch { return fail("Invalid data"); }
     if (expected && !sameRevision(data.revision,expected)) return fail("Revision mismatch");
     if (!current) {

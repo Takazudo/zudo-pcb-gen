@@ -1,9 +1,9 @@
-import type { ViewV1 } from "../project/view.ts";
+import type { View as ProjectView } from "../project/view.ts";
 
-export type Board = ViewV1["boards"][number];
+export type Board = ProjectView["boards"][number];
 export type Item = Board["copper"][number];
 
-export function scopes(data: ViewV1) {
+export function scopes(data: ProjectView) {
   return [
     ...(data.assembly?.instances ?? []).map(i => ({
       key: "instance:" + i.id, label: i.id + " · " + i.design, design: i.design,
@@ -14,7 +14,7 @@ export function scopes(data: ViewV1) {
 
 // A design-local ID only has physical meaning together with the chosen scope.
 // Never look up a pin, a net or an assembly occurrence by its visible label.
-export function probe(data: ViewV1, id: string) {
+export function probe(data: ProjectView, id: string) {
   const item = data.boards.flatMap(b => b.copper).find(c => c.id === id);
   const terminal = item?.kind === "pad" ? item.pin : id;
   const owner = data.reverse.find(p => p.part === id || p.pins.some(pin => pin.pin === terminal));
@@ -31,7 +31,7 @@ export type Probe = ReturnType<typeof probe>;
 
 // IDs can be reused by a new snapshot. Follow geometry and value edits only
 // while the object's owning part, terminal and electrical assignment agree.
-export function sameAssignment(before: ViewV1, after: ViewV1, id: string) {
+export function sameAssignment(before: ProjectView, after: ProjectView, id: string) {
   const a=probe(before,id), b=probe(after,id);
   return a.valid && b.valid && a.design===b.design && a.item?.kind===b.item?.kind &&
     a.part?.id===b.part?.id && a.pin?.id===b.pin?.id && a.net?.id===b.net?.id;
@@ -52,7 +52,7 @@ export function path(board: Board, start: string, end: string) {
   return [];
 }
 
-export function connectors(data: ViewV1, scope: string, net: string) {
+export function connectors(data: ProjectView, scope: string, net: string) {
   const local = data.parts.flatMap(p => p.pins).filter(pin => pin.net === net);
   return data.ports.filter(port => local.some(pin => pin.id === port.pin)).flatMap(port =>
     data.links.filter(l => l.from === port.id || l.to === port.id).map(link => {

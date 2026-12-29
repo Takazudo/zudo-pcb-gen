@@ -1,6 +1,8 @@
-# Product projects and portable views v1
+# Product projects and portable views
 
-A product composes named instances of [Circuit v1](../packages/circuit/README.md).
+A product composes named instances of [author circuits](../packages/circuit/README.md).
+The original workflow below uses Project 1. Project 2 adds logical-only
+circuits with explicit unresolved nets.
 Schematics display that composition. Each board design has one independently
 generated PCB. Assembly occurrences refer to designs and can have individual
 locations. Opening a project never writes files.
@@ -52,6 +54,53 @@ A failure rejects with a ProjectError carrying a diagnostic and the relevant
 logical origin where available. A missing resource points to its declaration.
 Keep the last valid snapshot visibly stale only within the same open project.
 
+## Logical authoring in Project 2
+
+| zpg.json version | Circuit versions | Portable view | Board and assembly |
+| --- | --- | --- | --- |
+| `1` | `"1"` | `1` | Existing v1 workflow |
+| `2` | `"1"` and `"2"` | `2` | Only Circuit 1 blocks, existing v1 files and limits |
+
+To migrate incrementally, set the manifest version to numeric `2`. Keep
+the existing declarations and their Circuit 1 resources. A new logical
+block can reference a resource whose version is the string `"2"`. Use
+the same symbols, footprints, components, constraints and limits. Leave
+the whole block unassigned, including after resolving its last open net.
+Every logical definition with unresolved nets must have a block.
+
+When only the upper resistor's first pin is known on IN, declare this
+net in the Circuit 2 resource.
+
+```json
+{"id":"supply","name":"IN","status":"unresolved","terminals":[{"component":"upper","pin":"a"}]}
+```
+
+An unresolved net has exactly one real terminal. An ordinary net has
+2–64 and omits status. Assign every declared pin exactly once. To finish
+the net, remove the marker and add the actual peer in the same edit.
+Keep the original net and pin IDs. A single pin on a sheet or in one
+unassigned scope of a larger net does not imply unresolved intent.
+
+The logical path checks the footprint catalog and occurrence references.
+It produces no compiler files, inventory entries, pads or copper. Board
+assignments and ports on Circuit 2 blocks fail before board projection.
+Routes, illustrative models and assembly pairs must still resolve to
+actual Circuit 1 design objects. `snapshot.data.logicalOnly` lists the
+logical blocks separately from compiled unassigned Circuit 1 blocks.
+Origins record each resource's own format version. The snapshot envelope
+remains version 1.
+
+View 2 adds `circuits`, one row per used definition with its `id`, string
+`version` and `unresolved` array of local net IDs. Circuit 1 rows always
+have an empty array. `readView` checks those declarations against all
+pins of each scoped source across every assignment. It rebuilds each
+unresolved local net's `status`, indices, diagnostics and sheet geometry.
+For block `draft`, the example above retains `net:_:draft:supply` and
+`signal:draft:supply` across completion. The Checks panel reports
+`project.intent.unresolved` and opens the schematic. No unknown peer
+becomes a route target or counts toward continuity. External verification
+remains outside the project workflow.
+
 ## zpg.json
 
 ```json
@@ -73,8 +122,8 @@ at most 32 characters. Block, board, sheet and occurrence IDs have a 20
 character limit. Keep immutable IDs when changing labels, references or paths.
 
 - Declare 1–32 unique circuit resources under `circuits/<stem>.json`. Each
-  declaration ID matches its Circuit v1 `project`. The stem may change freely.
-  The Circuit version is the string `"1"`. Blocks reference definitions only.
+  declaration ID matches its circuit `project`. The stem may change freely.
+  Project 1 requires the string `"1"` in each circuit. Blocks reference definitions only.
 - Declare 1–32 blocks and up to 256 component occurrences overall.
   Optional `refs` maps local component IDs to display references such as
   `{"upper":"R17"}`. Optional `board` is the default design. Optional

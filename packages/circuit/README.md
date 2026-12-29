@@ -1,5 +1,11 @@
 # Circuit JSON v1
 
+For an unfinished logical design in Project 2, use
+[Circuit 2](../../docs/project-format.md#logical-authoring-in-project-2).
+Its editor schema is `circuitSchemaV2`. The project reader accepts
+explicit single-terminal unresolved nets. Standalone `readCircuit` and
+the compiler continue to require complete Circuit 1 input.
+
 Start with the [divider](fixtures/divider.json) or [parallel RC](fixtures/parallel.json).
 Use the [compiler](../compiler/README.md) to generate a new single sheet.
 For editor integration, serialize the exported `circuitSchema` as JSON Schema

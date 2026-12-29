@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { circuitSchema } from "../packages/circuit/schema.ts";
+import { circuitSchema, circuitSchemaV2 } from "../packages/circuit/schema.ts";
 import { schemas } from "../packages/create-zudo-pcb-gen/schemas.mjs";
 import { divider, twoBoard } from "../packages/project/examples.ts";
 import { packViewer } from "./pack-viewer.mjs";
@@ -25,7 +25,7 @@ function initializer(dir) {
     const { manifestBytes, resources } = recipe();
     const files = { "zpg.json": JSON.parse(Buffer.from(manifestBytes)) };
     for (const [path, bytes] of resources) files[path] = JSON.parse(Buffer.from(bytes));
-    for (const [key, schema] of Object.entries({ ...schemas, circuit: circuitSchema }))
+    for (const [key, schema] of Object.entries({ ...schemas, circuit: { $schema: circuitSchema.$schema, oneOf: [circuitSchema, circuitSchemaV2] } }))
       files["schemas/" + key + ".schema.json"] = schema;
     json(join(dir, name + ".json"), files);
   }

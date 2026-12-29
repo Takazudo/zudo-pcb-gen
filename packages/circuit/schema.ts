@@ -1,6 +1,7 @@
 // A closed subset of JSON Schema 2020-12. The runtime reader and TypeScript
 // model use these same rules. Cross-reference checks live in index.ts.
 type Rule =
+  | { oneOf: readonly [Rule, Rule] }
   | { type: "string"; pattern: string; description: string }
   | { type: "string"; enum: readonly string[] }
   | { type: "integer"; minimum: number; maximum: number }
@@ -8,6 +9,7 @@ type Rule =
   | { type: "object"; properties: Record<string, Rule>; required: readonly string[]; additionalProperties: false };
 
 type Model<R> =
+  R extends { oneOf: readonly (infer U)[] } ? Model<U> :
   R extends { properties: infer P } ? { readonly [K in keyof P]: Model<P[K]> } :
   R extends { items: infer I } ? readonly Model<I>[] :
   R extends { enum: readonly (infer V)[] } ? V :
@@ -53,6 +55,21 @@ export const circuitSchema = {
   }),
 } as const;
 
+// Only project authoring opts into v2. Its two closed net shapes are
+// disjoint by presence of status, including when the marker is malformed.
+const complete = circuitSchema.properties.nets.items;
+const unresolved = record({
+  ...complete.properties, status: { type: "string", enum: ["unresolved"] },
+  terminals: list(terminal, 1, 1),
+});
+export const circuitSchemaV2 = {
+  $schema: circuitSchema.$schema,
+  ...record({
+    ...circuitSchema.properties, version: { type: "string", enum: ["2"] },
+    nets: list({ oneOf: [complete, unresolved] }, 1, 32),
+  }),
+} as const;
+
 // Consumers and the validator share this schema, including nested rule arrays.
 function freezeSchema(value: unknown): void {
   if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
@@ -60,6 +77,9 @@ function freezeSchema(value: unknown): void {
   for (const child of Object.values(value)) freezeSchema(child);
 }
 freezeSchema(circuitSchema);
+freezeSchema(circuitSchemaV2);
+
+export type CircuitV2 = Model<typeof circuitSchemaV2>;
 
 export type Circuit = Model<typeof circuitSchema>;
 export type Component = Circuit["components"][number];
@@ -79,6 +99,10 @@ export class InvalidCircuit extends Error {
 }
 
 function check(rule: Rule, value: unknown, path: string): void {
+  if ("oneOf" in rule) {
+    const marked = value !== null && typeof value === "object" && Object.hasOwn(value, "status");
+    return check(rule.oneOf[marked ? 1 : 0], value, path);
+  }
   const invalid = (remedy: string) => new InvalidCircuit("shape", path, "Invalid " + rule.type, remedy);
   switch (rule.type) {
     case "object": {
@@ -118,7 +142,9 @@ function check(rule: Rule, value: unknown, path: string): void {
   }
 }
 
-export function decode(bytes: Uint8Array): Circuit {
+export function decode(bytes: Uint8Array): Circuit;
+export function decode(bytes: Uint8Array, allowV2: boolean): Circuit | CircuitV2;
+export function decode(bytes: Uint8Array, allowV2 = false): Circuit | CircuitV2 {
   let text: string;
   let parsed: unknown;
   try {
@@ -148,6 +174,10 @@ export function decode(bytes: Uint8Array): Circuit {
     }
   }
   if (parsed && typeof parsed === "object" && "version" in parsed) {
+    if (allowV2 && parsed.version === "2") {
+      check(circuitSchemaV2, parsed, "$");
+      return parsed as CircuitV2;
+    }
     check(circuitSchema.properties.version, parsed.version, "$.version");
   }
   check(circuitSchema, parsed, "$");

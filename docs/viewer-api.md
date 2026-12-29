@@ -1,7 +1,7 @@
 # Browser viewer v1
 
 The same browser ESM renders a read-only Fullset project and an embedded
-inspector. Its only project input is [ViewV1](project-format.md). Compile
+inspector. It accepts [View 1 and View 2](project-format.md). Compile
 synthetic fixtures or authorized project sources upstream. Loading a project
 never opens a picker, reads local source files or offers Route RC.
 
@@ -63,7 +63,7 @@ or use the staged relative paths in a plain browser module.
 
 | Option | Contract |
 | --- | --- |
-| data, src | Supply exactly one. A ViewV1 object or a URL to its JSON. Both pass through readView, including already validated objects. |
+| data, src | Supply exactly one. A ViewV1 or ViewV2 object or a URL to its JSON. Both pass through readView, including already validated objects. |
 | board | Prefer `instance:panel` or `board:front`. An unqualified ID must be unique. A single choice can open automatically. An ambiguous or unsupported scope requires an explicit choice. |
 | sheet | Sheet ID. Defaults to the first sheet or one containing the initial selection. |
 | view, allowedViews | `pcb`, `schematic`, `3d`, `checks`, `copper`, `parts`, `guides`. The first supported allowed view is the default. Explicit unsupported requests show an explanation. Guide coordinates are normalized separately by axis. |
@@ -71,7 +71,7 @@ or use the staged relative paths in a plain browser module.
 | interaction | Optional booleans pan, zoom, select and path default to true. Selection disabled also blocks path picking. |
 | theme, height | dark (default), light or auto. CSS length or numeric pixels, default 36rem. Prefer 540px or more for side-by-side tools. Compact panels scroll within the viewer. |
 | load | eager (default), visible on intersection, or manual via Load viewer or `await viewer.load()`. Loading again reads the original source. |
-| fullscreen | `{href, revision}` with a trusted HTTP(S) destination and its full ViewV1 revision. Link is hidden on mismatch and while stale. The host supplies this association. |
+| fullscreen | `{href, revision}` with a trusted HTTP(S) destination and its full view revision. Link is hidden on mismatch and while stale. The host supplies this association. |
 | subscribe | Optional function for src mode, described below. |
 
 Keyboard commands apply within the focused mount. Use 1–7 in the order
@@ -90,8 +90,8 @@ expires the old selection, path start and affected history entries. An instance
 that changes design loses its saved cameras and layers even when inactive.
 Unchanged scopes keep their settings. Disposing twice is safe. The inspector
 shows board-local coordinates and illustrative envelopes or missing-model
-proxies. Circuit-only inputs support schematic and parts. ViewV1 contains
-no stored fills. A snapshot cannot establish freshness or external test results.
+proxies. Circuit-only inputs support schematic and parts. Neither version contains
+stored fills. A snapshot cannot establish freshness or external test results.
 
 ## CLI and development boot
 

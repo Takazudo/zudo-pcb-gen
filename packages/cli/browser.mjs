@@ -45,7 +45,21 @@ async function geometry(page, name, width) {
   await picture(page, name + width + "-populated");
 }
 
-async function staticSite(page, { scratch, demo, data, stale, smoke }) {
+async function checkPartial(page, view) {
+  const key = "net:_:draft:supply";
+  await page.locator('.zpg-viewer[data-revision="' + view.revision.manifest + '"]').waitFor();
+  await page.locator("nav [data-view=checks]").click();
+  await page.locator('article [data-object="' + key + '"]').click();
+  await page.getByText("Unresolved · One known pin · No PCB target").waitFor();
+  assert.equal(await selected(page), key);
+  assert.equal(await host(page).getAttribute("data-view"), "schematic");
+  assert.equal(await host(page).getAttribute("data-scope"), "");
+  assert.equal(await page.locator('.zpg-list [data-object="' + key + '"]').innerText(), "IN · Unresolved");
+  await page.locator("svg [data-symbol='draft:upper']").waitFor();
+  await picture(page, "unresolved");
+}
+
+async function staticSite(page, { scratch, demo, data, stale, smoke, logical }) {
   const assets = new Map([["index.html", "text/html"], ["offline.html", "text/html"],
     ["mount.js", "text/javascript"], ["viewer.css", "text/css"], ["view.json", "application/json"]]);
   let prefix;
@@ -55,7 +69,8 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
     if (!prefix || !path.startsWith(prefix)) return res.writeHead(404).end();
     const file = path.slice(prefix.length) || "index.html";
     if (!assets.has(file) || (path.startsWith("/missing/") && file === "view.json")) return res.writeHead(404).end();
-    const dir = path.startsWith("/base/") ? join(scratch, "reference") : join(demo, "dist");
+    const dir = path.startsWith("/partial/") ? join(scratch, "partial") :
+      path.startsWith("/base/") ? join(scratch, "reference") : join(demo, "dist");
     res.setHeader("Content-Type", assets.get(file) + ";charset=utf-8");
     if (path.startsWith("/wrong-module/") && file === "mount.js") return res.end("throw Error('stale module executed')");
     if (path.startsWith("/wrong-style/") && file === "viewer.css") return res.end("body{color:red}");
@@ -106,6 +121,9 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
         await picture(page, route.split("/")[1]);
       }
     }
+    prefix = "/partial/";
+    await page.goto(base + prefix);
+    await checkPartial(page, logical.view);
     let extra = 0;
     const block = route => {
       if (route.request().resourceType() === "document") return route.continue();
@@ -113,6 +131,9 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
       return route.abort();
     };
     await page.route("**/*", block);
+    await page.goto(base + prefix + "offline.html");
+    await checkPartial(page, logical.view);
+    assert.equal(extra, 0);
     prefix = "/nested/demo/";
     await ready(nested + "offline.html");
     assert.equal(extra, 0);
@@ -136,7 +157,7 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
   }
 }
 
-async function watchProject(page, { scratch, demo, cli, smoke, circuit, layout, read, write, moved }) {
+async function watchProject(page, { scratch, demo, cli, smoke, circuit, layout, read, write, moved, logical }) {
   let child;
   async function start(port) {
     child = spawn(cli, ["dev", "--port", String(port)], { cwd: demo, stdio: ["ignore", "pipe", "inherit"] });
@@ -203,7 +224,30 @@ async function watchProject(page, { scratch, demo, cli, smoke, circuit, layout, 
       await page.getByText(count === 2 ? "Disconnected · 2 pad groups" : "Connected · 1 pad group").waitFor();
       await picture(page, "groups-" + net);
     }
+    replace(layout, initial[1]);
+    replace(circuit, initial[0]);
+    replace("zpg.json", logical.manifest);
+    await checkPartial(page, logical.view);
+    const broken = structuredClone(logical.partial);
+    delete broken.nets.find(n => n.id === "supply").status;
+    replace(logical.file, broken);
+    await status.filter({ hasText: "Stale snapshot · Load failed" }).waitFor();
+    assert.equal((await fetch(url + "view.json")).status, 422);
+    assert.equal(await host(page).getAttribute("data-revision"), logical.view.revision.manifest);
+    replace(logical.file, logical.complete);
+    await valid();
+    assert.equal(await selected(page), "net:_:draft:supply");
+    assert.equal(await page.getByText(/One known pin/).count(), 0);
+    const repaired = await (await fetch(url + "view.json")).json();
+    assert.equal(repaired.version, 2);
+    assert(!repaired.diagnostics.some(d => d.category === "intent"));
+    assert.notEqual(repaired.revision.manifest, logical.view.revision.manifest);
+    console.log("PASS v2 static, HTTP offline, watch, stale 422 and repair");
     if (smoke) return;
+    replace("zpg.json", initial[2]);
+    await page.locator("nav [data-view=pcb]").click();
+    await page.getByLabel("Board", { exact: true }).selectOption("board:front");
+    replace(layout, moved);
     // Lose the stream for real, edit while disconnected, then use the
     // browser's automatic EventSource reconnect on the original port.
     await stop();

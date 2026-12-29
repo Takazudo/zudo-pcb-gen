@@ -1,7 +1,7 @@
-import { readCircuit, sha256 } from "../circuit/index.ts";
+import { readCircuit, readProjectCircuit, sha256 } from "../circuit/index.ts";
 import { projectId, request, revision, sourceId, type Origin, type Request } from "../contracts/index.ts";
 import { readAssembly, readLink, vector } from "./assembly.ts";
-import { accept, at, byId, check, fields, freeze, id, list, match, member, parse, ref, scope, title, unique } from "./check.ts";
+import { ProjectError, at, byId, check, fields, freeze, id, list, match, member, parse, ref, scope, title, unique } from "./check.ts";
 
 function block(input: unknown) {
   const b = fields(input, "id circuit", "board refs assignments ports");
@@ -29,7 +29,7 @@ export type Sheet = ReturnType<typeof sheet>;
 
 function manifest(input: unknown) {
   const m = fields(input, "version product circuits blocks sheets boards", "assembly settings links");
-  check(m.version === 1, "Unsupported project version");
+  check(m.version === 1 || m.version === 2, "Unsupported project version");
   const product = projectId(id(m.product));
   const circuits = list(m.circuits, 32, v => {
     const c = fields(v, "id file");
@@ -55,7 +55,8 @@ function manifest(input: unknown) {
     return { part: member(model.part), library: match(model.library, /^ZudoSynthetic:[A-Za-z0-9_]{1,40}$/), size };
   });
   unique(models.map(x => x.part), "model");
-  return { product, circuits, boards, blocks, sheets, links, assembly: m.assembly, models };
+  const version: 1 | 2 = m.version;
+  return { version, product, circuits, boards, blocks, sheets, links, assembly: m.assembly, models };
 }
 
 function copy(input: Uint8Array | undefined, source: string) {
@@ -68,11 +69,22 @@ async function origin(key: string, format: string, bytes: Uint8Array<ArrayBuffer
   return { source: sourceId(key), format, formatVersion: "1", hash: await sha256(bytes) };
 }
 
+// Invalid shapes may fail before the circuit reader can issue an origin.
+// Attribute the diagnostic to its declared version when the JSON is intact.
+async function invalidOrigin(key: string, format: "zpg" | "circuit-json", bytes: Uint8Array<ArrayBuffer>) {
+  const source = await origin(key, format, bytes);
+  try {
+    const value = parse(bytes);
+    if (value && typeof value === "object" && "version" in value &&
+        value.version === (format === "zpg" ? 2 : "2")) return { ...source, formatVersion: "2" };
+  } catch { /* Keep the primary reader diagnostic. */ }
+  return source;
+}
+
 // No filesystem resolution or enumeration. Snapshot all referenced bytes
 // synchronously so a new host read cannot tear the current request.
 export async function readProject(manifestBytes: Uint8Array, resources: ReadonlyMap<string, Uint8Array>, ticket?: Request) {
   const bytes = copy(manifestBytes, "manifest");
-  const root = origin("manifest", "zpg", bytes);
   function capture() {
     const m = manifest(parse(bytes));
     const current = request(m.product, ticket?.epoch ?? 0, ticket?.sequence ?? 0);
@@ -83,15 +95,25 @@ export async function readProject(manifestBytes: Uint8Array, resources: Readonly
   }
   let input: ReturnType<typeof capture>;
   try { input = capture(); }
-  catch (error) { return at(await root, (): never => { throw error; }); }
+  catch (error) { return at(await invalidOrigin("manifest", "zpg", bytes), (): never => { throw error; }); }
   const { m, current } = input;
-  const origins = [await root];
+  const origins = [{ ...await origin("manifest", "zpg", bytes), formatVersion: String(m.version) }];
   const circuits = [];
   for (const { id, bytes } of input.circuits) {
-    const source = await origin("circuit:" + id, "circuit-json", bytes);
-    origins.push(source);
+    const key = sourceId("circuit:" + id);
     const local = request(projectId(id), current.epoch, current.sequence);
-    const data = await at(source, async () => accept(await readCircuit(local, bytes, source.source)).data);
+    const reader = m.version === 2 ? readProjectCircuit : readCircuit;
+    const result = await reader(local, bytes, key);
+    if (!result.ok) {
+      const diagnostic = result.diagnostics[0];
+      const source = diagnostic.origin ?? await invalidOrigin(key, "circuit-json", bytes);
+      throw new ProjectError(diagnostic.message, source, diagnostic.code);
+    }
+    const data = result.snapshot.data;
+    const source = result.snapshot.origins[0]!;
+    origins.push(source);
+    if (data.version === "2" && data.nets.some(n => "status" in n) && !m.blocks.some(b => b.circuit === id))
+      throw new ProjectError("Unresolved circuit needs a block", source);
     circuits.push({ id, data, source });
   }
   const boards = [];
