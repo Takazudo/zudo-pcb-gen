@@ -9,7 +9,7 @@ export const groupColor = (group:number)=>group===1?"#ffe477":group===2?"#ff91c7
 const ns = "http://www.w3.org/2000/svg";
 export const centre = (s:Shape) => [(s.left+s.right)/2/unit,(s.top+s.bottom)/2/unit] as const;
 
-function draw(s: Shape, color: string) {
+export function draw(s: Shape, color: string) {
   const node = document.createElementNS(ns,"path");
   const points = s.points.map(p=>p.x/unit+","+p.y/unit);
   if (points.length===1) points.push(points[0]!);

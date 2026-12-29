@@ -10,15 +10,15 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
 }
 
 function page(width:number,height:number) {
-  const sheet = svg("svg",{viewBox:"0 0 "+width+" "+height, "aria-label":"Schematic"});
+  const sheet = svg("svg",{class:"zpg-schematic",viewBox:"0 0 "+width+" "+height, "aria-label":"Schematic"});
   // A rectangular focus outline around a branched wire resembles a second
   // conductor. Mark its terminal circles instead.
   sheet.append(svg("style",{},`
-    [data-circuit-net]:focus { outline:none }
-    [data-circuit-net]:focus [data-contact] circle:first-of-type {
+    .zpg-schematic [data-circuit-net]:focus { outline:none }
+    .zpg-schematic [data-circuit-net]:focus [data-contact] circle:first-of-type {
       stroke:white; stroke-width:2px; r:6px;
     }
-    [data-circuit-net]:active { opacity:.8 }
+    .zpg-schematic [data-circuit-net]:active { opacity:.8 }
   `));
   return sheet;
 }
@@ -190,7 +190,7 @@ function renderPage(sheet:CircuitSheet,selected:ObjectId|undefined,isolated:bool
 // that snapshot only. All navigation controls stay outside the zoomed SVG.
 export type PageCursor = { contact?:ObjectId | undefined; anchor?: ObjectId; revealSelection?: boolean };
 
-export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false,cursor:PageCursor={}) {
+export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=false,cursor:PageCursor={},selectedPart?:ObjectId) {
   // A selection can remain in the inspector while browsing a different
   // page. Only an explicit probe may override a surviving page anchor.
   const reveal = cursor.revealSelection;
@@ -203,6 +203,8 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
     const drawing=renderPage(page,selected,isolated,totals);
     for (const pin of drawing.querySelectorAll<SVGElement>("[data-contact]"))
       if (pin.dataset.contact===cursor.contact) pin.dataset.probed="true";
+    if (selectedPart) for (const symbol of drawing.querySelectorAll<SVGElement>("[data-symbol]"))
+      if (symbol.dataset.symbol===selectedPart) symbol.dataset.probed="true";
     return drawing;
   }
   if (pages.length<2) return draw(pages[0] ?? sheet);
@@ -237,7 +239,10 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   legend.textContent = "+ other pins";
   legend.title = "Number of terminals on other pages of the same net";
   legend.style.alignSelf = "center";
-  for (const button of [previous,next]) button.style.minWidth = "var(--control)";
+  for (const button of [previous,next]) {
+    button.type = "button";
+    button.style.minWidth = "var(--control)";
+  }
   controls.append(previous,picker,next,legend);
   function show(index:number) {
     const active = pages[index]!;
