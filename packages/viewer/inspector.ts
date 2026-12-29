@@ -2,7 +2,7 @@ import { sameRevision } from "../contracts/index.ts";
 import type { ViewV1 } from "../project/view.ts";
 import { home, observeSize, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { PageCursor } from "../../apps/viewer/src/features/schematic/index.ts";
-import { connectors, path, probe, scopes, type Board, type Probe } from "./probe.ts";
+import { connectors, path, probe, sameAssignment, scopes, type Board, type Probe } from "./probe.ts";
 import { guides, pcb, scene, schematic } from "./render.ts";
 import type { Options } from "./mount.ts";
 
@@ -71,7 +71,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   let cursor:PageCursor={}, start="", notice="", stale="";
   let camera=home(), repaint=()=>{};
   let opener:HTMLElement|SVGElement=trigger;
-  const cameras=new Map<string,Camera>(), layers=new Map<string,Set<string>>();
+  const preferences=new Map<string,{cameras:Map<string,Camera>; hidden:Set<string>}>();
   // A queued first observation or a resize must not dismiss a newly
   // opened menu. Keep its position and focus anchored to this mount.
   const resize=observeSize(()=>{if (!menu.hidden) placeMenu();repaint();});
@@ -92,7 +92,10 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     menu.hidden=true;
     menu.replaceChildren();
     trigger.setAttribute("aria-expanded","false");
-    if (restore) (opener.isConnected ? opener : stage).focus({preventScroll:true});
+    if (restore) {
+      const owner=opener.closest<HTMLElement|SVGElement>("button:enabled,[tabindex]");
+      (owner && host.contains(owner) ? owner : stage).focus({preventScroll:true});
+    }
   }
   function openMenu(anchor:HTMLElement|SVGElement, id?:string) {
     opener=anchor;
@@ -310,11 +313,12 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     showNets();
     clearStage();
     const route=inspect();
-    const cameraKey=[scope,view,view==="schematic"?sheet:""].join("/");
+    const prefs=preferences.get(scope) ?? {cameras:new Map<string,Camera>(),hidden:new Set<string>()};
+    preferences.set(scope,prefs);
+    const {cameras,hidden}=prefs;
+    const cameraKey=view==="schematic"?view+"/"+sheet:view;
     camera=cameras.get(cameraKey) ?? home();
     cameras.set(cameraKey,camera);
-    const hidden=layers.get(scope) ?? new Set<string>();
-    layers.set(scope,hidden);
     tools.replaceChildren();
     tools.hidden=view==="parts" || view==="checks";
     stage.classList.toggle("zpg-scroll",tools.hidden);
@@ -434,6 +438,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     if (e.target===search) {
       if (key==="Escape") {search.value="";showNets();stage.focus();}
       if (key==="Enter") {
+        e.preventDefault();
         const buttons=list.querySelectorAll("button");
         if (buttons.length===1) buttons[0]!.click();
         else if (buttons.length>1) {notice="Choose a specific match";report();buttons[0]!.focus();}
@@ -467,13 +472,13 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
 
   function update(next:ViewV1) {
     const first=!data, comparable=!first && data.revision.project===next.revision.project;
-    const oldDesign=comparable ? design(location.scope) : undefined;
+    const previous=data;
     const priorScopes=comparable ? scopes(data) : [];
     data=next;
     const choices=scopes(data);
     notice="";
     if (!comparable) {
-      cameras.clear();layers.clear();history=[];cursor={};search.value=start="";
+      preferences.clear();history=[];cursor={};search.value=start="";
       const requested=options.board;
       const matches=choices.filter(c=>c.key===requested || c.key.split(":")[1]===requested);
       const scope=requested!==undefined ? matches.length===1 ? matches[0]!.key : "" :
@@ -485,13 +490,24 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       if (!requested && init.design && !scope) location.scope="board:"+init.design;
       if (!options.sheet && init.sheets.length) location.sheet=init.sheets[0]!;
     } else {
-      if (oldDesign!==design(location.scope) || (location.scope && !design(location.scope))) {
+      const retained=(scope:string)=>!scope || !!design(scope) &&
+        design(scope)===priorScopes.find(c=>c.key===scope)?.design;
+      for (const scope of preferences.keys()) if (!retained(scope)) preferences.delete(scope);
+      if (!retained(location.scope)) {
         location={...location,scope:"",id:""};
         notice="Board removed or reassigned";
-        cameras.clear();layers.clear();
+        cursor={};start=search.value="";
       }
-      history=history.filter(h=>(!h.scope || design(h.scope) && design(h.scope)===priorScopes.find(c=>c.key===h.scope)?.design)
-        && (!h.id || probe(data,h.id).valid && probe(data,h.id).design=== (design(h.scope) ?? null))
+      if (location.id && !sameAssignment(previous,data,location.id)) {
+        location={...location,id:""};
+        notice="Selected object removed or reassigned";
+        cursor={};start="";
+      }
+      if (start && !sameAssignment(previous,data,start)) {
+        start="";
+        notice="Path start removed or reassigned";
+      }
+      history=history.filter(h=>retained(h.scope) && (!h.id || sameAssignment(previous,data,h.id))
         && data.sheets.some(s=>s.id===h.sheet));
       if (!data.sheets.some(s=>s.id===location.sheet)) notice="Sheet removed · Choose a sheet";
     }
@@ -501,7 +517,6 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       notice="Selected object removed or unavailable on this board";
       cursor={};
     }
-    if (start && (!probe(data,start).item || probe(data,start).design!==design(location.scope))) start="";
     fullscreen.removeAttribute("href");
     const link=options.fullscreen;
     if (link?.revision && sameRevision(data.revision,link.revision) && URL.canParse(link.href,document.baseURI)) {

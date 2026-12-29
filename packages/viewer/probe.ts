@@ -29,6 +29,14 @@ export function probe(data: ViewV1, id: string) {
 }
 export type Probe = ReturnType<typeof probe>;
 
+// IDs can be reused by a new snapshot. Follow geometry and value edits only
+// while the object's owning part, terminal and electrical assignment agree.
+export function sameAssignment(before: ViewV1, after: ViewV1, id: string) {
+  const a=probe(before,id), b=probe(after,id);
+  return a.valid && b.valid && a.design===b.design && a.item?.kind===b.item?.kind &&
+    a.part?.id===b.part?.id && a.pin?.id===b.pin?.id && a.net?.id===b.net?.id;
+}
+
 // Only validated same-board contact edges. Connector navigation is independent.
 export function path(board: Board, start: string, end: string) {
   const edges = new Map<string, readonly string[]>(board.graph.map(g => [g.id,g.neighbors]));

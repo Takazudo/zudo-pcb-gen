@@ -8,7 +8,7 @@ import { renderCircuit, renderDrawing, type PageCursor } from "./features/schema
 import { bindingFor, circuitProject } from "./features/schematic/project.ts";
 import { example } from "./demo.ts";
 
-export function manual() {
+export function manual(command: (name: string) => HTMLButtonElement) {
 const views = ["Board", "Schematic", "3D", "Checks"];
 const status = signal("Loading…");
 function Shell() {
@@ -78,7 +78,6 @@ const cameras = new Map(views.map(name => [name, home()]));
 const camera = () => cameras.get(view)!;
 const nets = () => session.snapshot?.data.nets ?? [];
 const current = () => nets().find(net => net.id === session.selected);
-const command = (name: string) => document.querySelector<HTMLButtonElement>('[data-command="'+name+'"]')!;
 function node(tag: string, text: string) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -579,4 +578,5 @@ session.changed = phase => {
   if (phase==="settled") copper?.offer(projectCopper());
 };
 open(demo);
+return { open };
 }

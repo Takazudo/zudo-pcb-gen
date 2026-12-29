@@ -84,8 +84,11 @@ and board graph. Explicit connector actions navigate to a peer terminal.
 They never extend a physical path.
 
 Updates supersede in-flight loads. A current invalid read retains the last
-accepted snapshot with a warning. A different project resets navigation.
-Removed or reassigned objects expire. Disposing twice is safe. The inspector
+accepted snapshot with a short warning that omits source and exception text.
+A different project resets navigation. Reusing a trace ID on a different net
+expires the old selection, path start and affected history entries. An instance
+that changes design loses its saved cameras and layers even when inactive.
+Unchanged scopes keep their settings. Disposing twice is safe. The inspector
 shows board-local coordinates and illustrative envelopes or missing-model
 proxies. Circuit-only inputs support schematic and parts. ViewV1 contains
 no stored fills. A snapshot cannot establish freshness or external test results.

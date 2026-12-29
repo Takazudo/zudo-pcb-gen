@@ -3,10 +3,11 @@ import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
+import { example } from "../../apps/viewer/src/demo.ts";
 import { divider, twoBoard } from "../project/examples.ts";
 import { compileProject, readProject, toView, type ViewV1 } from "../project/index.ts";
 import { encode } from "../project/check.ts";
@@ -18,13 +19,25 @@ declare global {
 }
 const upper="pad:front:stage:upper:chip:2", tap="pad:front:stage:tap:probe:1";
 async function sample(change:string) {
-  const multi=change==="repeated" || change==="linked";
+  const spare=change==="repeated" || change==="reassigned";
+  const multi=spare || change==="linked";
   const {manifestBytes,resources}=(multi?twoBoard:divider)();
   const decode=(bytes:Uint8Array)=>JSON.parse(new TextDecoder().decode(bytes));
   const manifest=decode(manifestBytes);
-  const file=change==="repeated"?"assembly.json":change==="moved"?"boards/front/board.json":"circuits/divider.json";
+  const file=spare?"assembly.json":change==="moved" || change==="swapped"?"boards/front/board.json":"circuits/divider.json";
   const obj=decode(resources.get(file)!);
-  if (change==="repeated") obj.instances.push({id:"spare",design:"front"});
+  if (spare) obj.instances.push({id:"spare",design:change==="reassigned"?"core":"front"});
+  if (change==="swapped") {
+    const feed=obj.segments.find((s:{id:string})=>s.id==="feed");
+    const drain=obj.segments.find((s:{id:string})=>s.id==="drain");
+    [feed.id,drain.id]=[drain.id,feed.id];
+  }
+  if (change==="references") {
+    for (const c of obj.components) {
+      if (c.id==="upper") c.ref="R12345";
+      if (c.id==="lower") c.ref="R98765";
+    }
+  }
   if (change==="moved") obj.placements.find((p:{component:string})=>p.component==="upper").at[1]="74";
   if (change==="value") obj.components.find((c:{id:string})=>c.id==="upper").value="33k";
   if (change==="circuit") {manifest.boards=[];delete manifest.blocks[0].board;}
@@ -58,7 +71,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "e03fefe4fc2f1d39f4d325b908527bc70ef91823ccfea4d357af40383172ac7a");
+    "f7124bc375f70584cab54937db2ed619bf49891ca6288fa5e44bc682d3094bec");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -291,6 +304,129 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   assert.equal(await b.locator("svg").count(),0);
   await page.evaluate(()=>{window.a.dispose();window.b.dispose();});
   await races(page,data);
+  const reset=async(view: "pcb"|"copper"|"schematic"|"guides",input=data)=>{
+    await page.goto(base+"/embed");
+    await page.waitForFunction(()=>!!window.mount);
+    await page.evaluate(({view,input})=>{
+      const form=document.createElement("form"), root=document.getElementById("a")!;
+      form.onsubmit=e=>{e.preventDefault();form.dataset.submitted="yes";};
+      root.before(form);
+      form.append(root);
+      window.a=window.mount(root,{data:input,view,height:850});
+    },{view,input});
+  };
+  await t.test("reused trace identity expires selection, path start and history",async()=>{
+    const swapped=await sample("swapped");
+    for (const keepEnd of [false,true]) {
+      await reset("copper");
+      const feed=a.locator('[data-pick="board:front:segment:feed"]');
+      await feed.press("Enter");
+      await a.getByText("Start path").click();
+      if (keepEnd) await a.locator('[data-pick="pad:front:stage:input:probe:1"]').click();
+      assert.ok(await a.locator("[data-path]").count());
+      await update(swapped);
+      assert.equal(await a.getAttribute("data-revision"),swapped.revision.manifest);
+      assert.equal(await selected(),keepEnd?"pad:front:stage:input:probe:1":"");
+      assert.match(await a.locator("output").innerText(),/removed or reassigned/i);
+      assert.equal(await a.locator("[data-path]").count(),0);
+      await feed.press("Enter");
+      assert.equal(await a.getByText("Start path").count(),1);
+      await a.getByText("Back",{exact:true}).click();
+      if (keepEnd) await a.getByText("Back",{exact:true}).click();
+      assert.equal(await selected(),"");
+    }
+  });
+  await t.test("inactive scopes expire only on removal or design reassignment",async()=>{
+    await reset("pcb",await sample("repeated"));
+    await board.selectOption("instance:spare");
+    await a.locator('[data-layer="B.Cu"]').click();
+    await a.locator(".zpg-stage").press("+");
+    assert.match(await camera(),/1.25/);
+    await board.selectOption("instance:panel");
+    await a.locator(".zpg-stage").press("ArrowRight");
+    await update(await sample("reassigned"));
+    assert.match(await camera(),/24px/);
+    await board.selectOption("instance:spare");
+    assert.ok(await a.locator('[data-pick^="pad:core:"]').count());
+    assert.ok(await a.locator("svg").evaluate(e=>new DOMMatrix(getComputedStyle(e).transform).isIdentity));
+    assert.ok(await a.locator('[data-side="B.Cu"]').count());
+    await a.getByText("Back",{exact:true}).click();
+    assert.match(await camera(),/24px/);
+    await a.getByText("Back",{exact:true}).click();
+    assert.equal(await board.inputValue(),"");
+  });
+  await t.test("load diagnostics never repeat response bytes or exception text",async()=>{
+    await reset("pcb");
+    await page.evaluate(async data=>{
+      window.a.dispose();
+      const root=document.getElementById("a")!;
+      window.a=window.mount(root,{src:"view.json",load:"manual"});
+      const fetch=window.fetch;
+      try {
+        const payload="synthetic-sentinel".repeat(200);
+        window.fetch=async()=>new Response(payload);
+        await window.a.load();
+        root.dataset.failure=root.innerText;
+        window.a.update(data);
+        await window.a.load();
+        root.dataset.stale=root.querySelector("output")!.textContent;
+        window.fetch=async()=>{throw Error(payload);};
+        await window.a.load();
+      } finally {window.fetch=fetch;}
+    },data);
+    const messages=await page.locator("#a").evaluate(e=>[e.dataset.failure!,e.dataset.stale!,e.querySelector("output")!.textContent]);
+    assert.ok(messages.every(m=>m.length<100 && !m.includes("sentinel")));
+    assert.match(messages[0]!,/Unavailable/);
+    assert.match(messages[1]!,/Stale/);
+    assert.equal(await a.getAttribute("data-revision"),data.revision.manifest);
+    await page.evaluate(()=>window.a.load());
+    assert.doesNotMatch(await a.innerText(),/Stale/);
+  });
+  await t.test("pin search consumes Enter inside host form",async()=>{
+    await reset("pcb");
+    const search=a.locator("input");
+    await search.fill("R1.2");
+    await search.press("Enter");
+    assert.equal(await selected(),"pin:stage:upper:res:b");
+    assert.equal(await page.locator("form").getAttribute("data-submitted"),null);
+  });
+  for (const view of ["schematic","guides"] as const) await t.test(view+" context menu returns keyboard focus",async()=>{
+    await reset(view);
+    const target=a.locator(view==="guides"?"text[data-pick]":"[data-contact] circle").first();
+    await target.click({button:"right"});
+    await a.getByRole("menuitem").first().waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await a.locator(".zpg-stage").evaluate(e=>e.contains(document.activeElement)));
+    await page.keyboard.press("1");
+    assert.equal(await a.getAttribute("data-view"),"pcb");
+  });
+  await t.test("long guide labels avoid other labels, terminals and wires",async()=>{
+    await reset("guides",await sample("references"));
+    for (const width of [390,819,820,821,822,1440]) {
+      await page.setViewportSize({width,height:900});
+      const svg=a.locator("svg");
+      assert.equal(await svg.locator("text").count(),7);
+      assert.equal(await svg.locator("text").filter({hasText:/^R(12345|98765)\.[12]$/}).count(),4);
+      await shots(page,"references-"+width);
+      assert.ok(await svg.evaluate(e=>{
+        const frame=e.getBoundingClientRect();
+        const boxes=[...e.querySelectorAll<SVGRectElement>(".zpg-masks rect")].map(n=>n.getBoundingClientRect());
+        const pads=[...e.querySelectorAll("circle")].map(n=>n.getBoundingClientRect());
+        for (const line of e.querySelectorAll("polyline")) {
+          const matrix=line.getScreenCTM()!;
+          for (let d=0;d<=line.getTotalLength();d++) {
+            const p=line.getPointAtLength(d).matrixTransform(matrix);
+            if (boxes.some(b=>p.x>=b.left && p.x<=b.right && p.y>=b.top && p.y<=b.bottom)) return false;
+          }
+        }
+        return boxes.length===7 && boxes.every((b,i)=>b.width>0 && b.left>=frame.left && b.right<=frame.right &&
+          b.top>=frame.top && b.bottom<=frame.bottom && [...pads,...boxes.slice(i+1)].every(c=>
+            c.right<b.left || c.left>b.right || c.bottom<b.top || c.top>b.bottom));
+      }),"guide collision at "+width);
+    }
+    await a.locator("text").filter({hasText:"R12345.2"}).click();
+    assert.equal(await selected(),upper);
+  });
   assert.deepEqual(errors,[]);
 });
 
@@ -337,3 +473,35 @@ async function races(page:Page,data:ViewV1) {
   },data);
   assert.deepEqual(result,{clean:true,mismatch:true,recovered:true,ignored:true,aborted:3,unsubscribed:1,requests:5,empty:true});
 }
+
+// Compose the real desktop frontend in isolation. No native process or files.
+test("desktop composition installs its picker on the manual viewer",async t=>{
+  const root=mkdtempSync(join(tmpdir(),"viewer-shell-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const desktop=join(root,"apps/desktop");
+  mkdirSync(desktop,{recursive:true});
+  for (const name of ["apps/viewer","packages","node_modules"])
+    symlinkSync(resolve(name),join(root,name),"dir");
+  for (const name of ["build.mjs","install.ts","bridge.ts"])
+    cpSync("apps/desktop/"+name,join(desktop,name));
+  execFileSync(process.execPath,[join(desktop,"build.mjs")],{cwd:root});
+  const browser=await engine.launch(executablePath?{executablePath}:{});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(text=>{
+    Object.assign(window,{__TAURI__:{core:{
+      Channel:class {},
+      invoke:async(name:string)=>({pick_project:1,read_project:[3,text],generation:3})[name],
+    }}});
+  },example.replace("Beacon · LED interface","Synthetic folder"));
+  await page.route("**/*",route=>{
+    const path=new URL(route.request().url()).pathname;
+    if (path!=="/" && !path.startsWith("/assets/")) return route.abort();
+    return route.fulfill({path:join(desktop,"dist",path==="/"?"index.html":path)});
+  });
+  await page.goto("http://localhost/");
+  await page.getByText("Open folder",{exact:true}).click();
+  await page.locator("#title").filter({hasText:"Synthetic folder"}).waitFor();
+  assert.match(await page.locator("footer").innerText(),/Watch · Read only/);
+});

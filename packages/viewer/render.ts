@@ -81,7 +81,8 @@ export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string
 export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Probe) {
   const drawing = svg("svg",{viewBox:"0 0 720 480","aria-label":"Logical guides · normalized"});
   const fill="#103936";
-  drawing.append(svg("rect",{x:40,y:40,width:640,height:400,rx:20,fill,stroke:"#508880"}));
+  const frame=svg("rect",{x:40,y:40,width:640,height:400,rx:20,fill,stroke:"#508880"});
+  drawing.append(frame);
   const pads = board.copper.filter(c => c.kind==="pad");
   const axis = (i:0|1,span:number) => {
     const coords = pads.map(c=>c.at[i]);
@@ -90,9 +91,16 @@ export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Pro
   };
   const x=axis(0,520), y=axis(1,280);
   const labels=svg("g",{}), terminals=svg("g",{});
+  const captions:{label:SVGTextElement; cy:number}[]=[];
+  const segments:{cx:number;cy:number;dx:number;dy:number}[]=[];
   for (const net of board.nets) {
     const members = pads.filter(c=>c.net===net.id);
-    const wire = svg("polyline",{points:members.map(c=>x(c.at[0])+","+y(c.at[1])).join(" "),
+    const points=members.map(c=>({x:x(c.at[0]),y:y(c.at[1])}));
+    for (let i=1;i<points.length;i++) {
+      const a=points[i-1]!,b=points[i]!;
+      segments.push({cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,dx:b.x-a.x,dy:b.y-a.y});
+    }
+    const wire = svg("polyline",{points:points.map(p=>p.x+","+p.y).join(" "),
       fill:"none",stroke:net.id===selected.net?.id?"#ffe477":"#77e2c4","stroke-width":6});
     target(wire,net.id,net.id,net.id===selected.net?.id);
     drawing.append(wire);
@@ -105,22 +113,50 @@ export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Pro
       group.append(svg("circle",{r:11,fill,stroke:active?"#77e2c4":"#edc383","stroke-width":6}));
       terminals.append(group);
       if (board.models.length<=12) {
-        const label=svg("text",{x:x(c.at[0]),y:y(c.at[1])-23,"text-anchor":"middle",
+        const label=svg("text",{x:x(c.at[0]),y:0,"text-anchor":"middle",
           fill:"#eef6f7"});
         label.textContent=name;
         label.dataset.pick=c.id;
         labels.append(label);
+        captions.push({label,cy:y(c.at[1])});
       }
     }
   }
   const masks=svg("g",{"pointer-events":"none",fill,"aria-hidden":"true",class:"zpg-masks"});
   drawing.append(masks,labels,terminals);
   stage.append(drawing);
-  // Mask every crossing, including the spaces between glyphs.
-  for (const label of labels.querySelectorAll("text")) {
-    const {x,y,width,height}=label.getBBox();
-    masks.append(svg("rect",{x:x-3,y:y-2,width:width+6,height:height+4}));
+  // Measure the actual font in SVG units. Keep each label centred on its
+  // terminal and try successively more distant rows above and below it.
+  // Reserve the whole caption including padding and avoid each wire stroke.
+  const occupied=pads.map(c=>({x:x(c.at[0])-16,y:y(c.at[1])-16,width:32,height:32}));
+  let top=40,bottom=440;
+  const measured=captions.map(c=>({...c,box:c.label.getBBox()}));
+  for (const {label,cy,box} of measured) {
+    const left=box.x-3,width=box.width+6,height=box.height+4;
+    // Separating axes for a segment and the caption expanded by half
+    // the stroke width. Check horizontal, vertical and segment normal.
+    const w=width/2+3,h=height/2+3;
+    const crossesWire=(yPos:number)=>segments.some(({cx,cy,dx,dy})=>{
+      const u=left+width/2-cx,v=yPos+height/2-cy;
+      return Math.abs(u)<=w+Math.abs(dx)/2 && Math.abs(v)<=h+Math.abs(dy)/2 &&
+        Math.abs(u*dy-v*dx)<=w*Math.abs(dy)+h*Math.abs(dx);
+    });
+    let row=0, yPos:number;
+    do {
+      const gap=19+Math.floor(row/2)*(height+3);
+      yPos=cy+(row++%2 ? gap : -gap-height);
+    } while (crossesWire(yPos) || occupied.some(r=>left<=r.x+r.width && left+width>=r.x &&
+      yPos<=r.y+r.height && yPos+height>=r.y));
+    const rect={x:left,y:yPos,width,height};
+    occupied.push(rect);
+    label.setAttribute("y",String(yPos+2-box.y));
+    masks.append(svg("rect",rect));
+    top=Math.min(top,yPos-12);
+    bottom=Math.max(bottom,yPos+height+12);
   }
+  frame.setAttribute("y",String(top));
+  frame.setAttribute("height",String(bottom-top));
+  drawing.setAttribute("viewBox",[0,top-40,720,bottom-top+80].join(" "));
 }
 
 export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {

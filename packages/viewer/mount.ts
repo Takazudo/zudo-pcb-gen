@@ -54,22 +54,23 @@ export function mount(root:HTMLElement, options:Options) {
     pending=undefined;
   }
   function accept(input:unknown, expected?:Revision) {
-    const data=readView(input);
-    if (expected && !sameRevision(data.revision,expected)) throw Error("Revision mismatch");
+    let data:ViewV1;
+    try { data=readView(input); } catch { return fail("Invalid data"); }
+    if (expected && !sameRevision(data.revision,expected)) return fail("Revision mismatch");
     if (!current) {
       message.remove();
       current=inspector(host,options,()=>void load());
     }
     current.update(data);
   }
-  function fail(error:unknown) {
-    status((current?"Stale snapshot · ":"Unavailable · ")+"Invalid data or revision mismatch · "+
-      (error instanceof Error ? error.message : "Load failed"),!!options.src);
+  // Parser and transport exceptions can include untrusted response bytes or URLs.
+  function fail(reason:"Invalid data"|"Revision mismatch"|"Load failed") {
+    status((current?"Stale snapshot · ":"Unavailable · ")+reason,!!options.src);
   }
   function update(data:unknown) {
     if (disposed) return;
     cancel();
-    try { accept(data); } catch (error) { fail(error); }
+    accept(data);
   }
   async function load(expected?:Revision) {
     if (disposed) return;
@@ -80,12 +81,12 @@ export function mount(root:HTMLElement, options:Options) {
     status(current?"Stale snapshot · Loading…":"Loading…");
     try {
       const response=await fetch(options.src,{signal:controller.signal,cache:"no-store"});
-      if (!response.ok) throw Error("HTTP "+response.status);
       if (ticket!==serial) return;
+      if (!response.ok) return fail("Load failed");
       const bytes=new Uint8Array(await response.arrayBuffer());
       if (ticket===serial) accept(bytes,expected);
-    } catch(error) {
-      if (ticket===serial) fail(error);
+    } catch {
+      if (ticket===serial) fail("Load failed");
     } finally {
       if (ticket===serial) pending=undefined;
     }
