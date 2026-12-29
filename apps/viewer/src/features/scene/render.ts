@@ -37,6 +37,7 @@ export function aperture([x,y,w,h,angle]:Shape,shape="oval") {
 export type Marker = {centre:{x:number;y:number};layers:readonly string[]};
 type XY = {x:number;y:number};
 export type Surface = Pick<Scene,"bounds"|"thickness"|"models"|"outline"|"zones"|"pads"|"silk"|"holes"> & {
+  cutouts?:Scene["cutouts"];
   traces:readonly {layer:string;net:string;start:XY;end:XY;mid:XY|null;width:number}[]
 };
 export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera, parts:boolean, mask:boolean, net?:string, markers:readonly Marker[]=[]) {
@@ -84,13 +85,16 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera
   }
   components(-side);
   const outline = new Path2D();
-  scene.outline.forEach(([x,y],i)=>{
-    outline.lineTo(x,y);
-    const [u,v] = scene.outline.at(i-1)!;
-    const wall = [project([u,v,0]),project([x,y,0]),project([x,y,thickness]),project([u,v,thickness])];
-    face(wall,"#967b4b");
-  });
-  outline.closePath();
+  for (const loop of [scene.outline,...scene.cutouts??[]]) {
+    loop.forEach(([x,y],i)=>{
+      if (i===0) outline.moveTo(x,y);
+      else outline.lineTo(x,y);
+      const [u,v] = loop.at(i-1)!;
+      const wall = [project([u,v,0]),project([x,y,0]),project([x,y,thickness]),project([u,v,thickness])];
+      face(wall,"#967b4b");
+    });
+    outline.closePath();
+  }
   ctx.save();
   const [ox,oy] = project([0,0,z]);
   ctx.transform(a,b*c,-b,a*c,ox,oy);
@@ -160,12 +164,12 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera
 export function paintLayer(ctx:CanvasRenderingContext2D,scene:Surface,outline:Path2D,side:number,
   mask:boolean,net:string|undefined,rim:[number,number]) {
   const [x0,y0,x1,y1]=scene.bounds;
-  ctx.clip(outline);
+  ctx.clip(outline,"evenodd");
   const finish=ctx.createLinearGradient(x0,y0,x1,y1);
   finish.addColorStop(0,mask?"#266a5e":"#94794c");
   finish.addColorStop(1,mask?"#10463f":"#665035");
   ctx.fillStyle = finish;
-  ctx.fill(outline);
+  ctx.fill(outline,"evenodd");
   const layer = side===1?"F.Cu":"B.Cu";
   const copper = (name:string)=>net && net===name?"#fff280":mask?"#329785":"#e69758";
   for (const zone of scene.zones) if (!zone.keepout) for (const fill of zone.fills) {

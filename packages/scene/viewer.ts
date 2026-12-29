@@ -158,6 +158,29 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
   await page.getByText(/40 × 24 × 2 mm/).waitFor();
   assert.ok(await painted()>1000,"first board must be visible after empty-stage keyboard pan");
 
+  const curved=fixture.toString().split(" (gr_rect")[0]+`
+    (gr_line (start 10 20) (end 50 20) (layer "Edge.Cuts"))
+    (gr_arc (start 50 44) (mid 62 32) (end 50 20) (layer "Edge.Cuts"))
+    (gr_line (start 10 44) (end 50 44) (layer "Edge.Cuts"))
+    (gr_line (start 10 20) (end 10 44) (layer "Edge.Cuts"))
+    (gr_circle (center 36 32) (end 41 32) (layer "Edge.Cuts")))`;
+  await load(Buffer.from(curved));
+  await page.getByText(/52 × 24 × 2 mm/).waitFor();
+  for (const side of ["Front","Rear"]) {
+    await click(side);
+    const samples=await canvas.evaluate(element=>{
+      const c=element as HTMLCanvasElement;
+      const scale=Math.min(.85*c.width,.92*c.height)/Math.hypot(52,24,2);
+      return [[0,0],[10,0],[23,0],[23,10]].map(([x,y])=>
+        c.getContext("2d")!.getImageData(c.width/2+x!*scale,c.height/2+y!*scale,1,1).data[3]);
+    });
+    assert.deepEqual(samples,[0,255,255,0],side+" cutout, stock, arc and empty corner");
+  }
+  const last=await pixels();
+  await load(Buffer.from(curved.replace("mid 62 32","mid 50 32")));
+  await page.getByText(/Stale · Degenerate outline arc/).waitFor();
+  assert.equal(await pixels(),last);
+
   await page.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null;});
   await page.reload();
   await page.locator("#stage svg").waitFor();
