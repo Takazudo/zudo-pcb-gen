@@ -114,6 +114,10 @@ export async function build(root, input, view, signal) {
     }
     verify(stage, files["assets.json"]);
     const old = lstatSync(target, { throwIfNoEntry: false }) && verify(target);
+    // Staging may finish in an I/O callback after this turn's poll. A
+    // single immediate can therefore precede a queued SIGINT/SIGTERM.
+    // Cross a full poll before entering the synchronous commit section.
+    await setImmediate();
     await setImmediate();
     signal.throwIfAborted();
     root.checkRoot();

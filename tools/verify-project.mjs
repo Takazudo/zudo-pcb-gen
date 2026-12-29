@@ -69,6 +69,34 @@ function install() {
   assert.equal(JSON.parse(run(demo, "npm", ["run", "--silent", "validate", "--", "--json"])).status, "valid");
 }
 
+// Interrupt the real installed entry point during synchronous staging. The
+// preload only picks the instant of delivery. Signal dispatch and cleanup
+// run in the CLI, without a production test switch or a timing race.
+function interruptBuild(signal) {
+  const hook = join(scratch, "interrupt.mjs");
+  writeFileSync(hook, `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { basename, dirname } from "node:path";
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (file, ...args) => {
+      write(file, ...args);
+      if (basename(file) === "assets.json" && basename(dirname(file)) === "next") {
+        process.stderr.write("interrupting staged build\\n");
+        process.kill(process.pid, ${JSON.stringify(signal)});
+      }
+    };
+    syncBuiltinESMExports();
+  `);
+  const result = spawnSync(process.execPath, ["--import", hook, cli, "build"], {
+    cwd: demo, env, encoding: "utf8", timeout: 30000,
+  });
+  assert.match(result.stderr, /interrupting staged build/);
+  assert.equal(result.status, 1, signal + " " + result.stdout + result.stderr);
+  assert.match(result.stderr, /aborted/i);
+  assert.doesNotMatch(result.stdout, /Built dist/);
+}
+
 async function checks() {
   const original = [circuit, layout, "zpg.json"].map(read);
   const result = validate(0, "--strict");
@@ -113,6 +141,19 @@ async function checks() {
   assert.deepEqual(counts(wip), { IN: 2, OUT: 2, GND: 1 });
   assert.deepEqual(validate(2, "--strict"), wip);
   assert.notEqual(result.revision.manifest, wip.revision.manifest);
+  // The proposed revision differs from the installed one. Verify every
+  // output byte, all author files and cleanup before retrying successfully.
+  const output = () => readdirSync(path("dist")).sort().map(name => [name, hash(readFileSync(path("dist/" + name)))]);
+  const prior = output();
+  const sources = () => [circuit, layout, "zpg.json"].map(read);
+  const proposed = sources();
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    interruptBuild(signal);
+    assert.deepEqual(output(), prior);
+    assert.deepEqual(sources(), proposed);
+    assert.deepEqual(readdirSync(demo).filter(name => name.startsWith(".zpg-build-")), []);
+    console.log("PASS", signal, "during staging, previous site and author bytes intact");
+  }
   build();
   assert.deepEqual(json("dist/view.json").revision, wip.revision);
   const stale = read("dist/view.json");

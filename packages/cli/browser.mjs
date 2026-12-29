@@ -48,9 +48,12 @@ async function geometry(page, name, width) {
 async function staticSite(page, { scratch, demo, data, stale, smoke }) {
   const assets = new Map([["index.html", "text/html"], ["offline.html", "text/html"],
     ["mount.js", "text/javascript"], ["viewer.css", "text/css"], ["view.json", "application/json"]]);
+  let prefix;
   const server = createServer((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const path = req.url.split("?")[0];
-    const file = path.split("/").at(-1) || "index.html";
+    if (!prefix || !path.startsWith(prefix)) return res.writeHead(404).end();
+    const file = path.slice(prefix.length) || "index.html";
     if (!assets.has(file) || (path.startsWith("/missing/") && file === "view.json")) return res.writeHead(404).end();
     const dir = path.startsWith("/base/") ? join(scratch, "reference") : join(demo, "dist");
     res.setHeader("Content-Type", assets.get(file) + ";charset=utf-8");
@@ -69,6 +72,7 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
   };
   try {
     for (const route of smoke ? ["/nested/demo/"] : ["/base/", "/", "/nested/demo/"]) {
+      prefix = route;
       await ready(base + route);
       if (!smoke) {
         await page.locator('[data-pick="' + pad + '"]').click();
@@ -77,8 +81,25 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
           await geometry(page, route === "/" ? "site" : route.split("/")[1], width);
       }
     }
+    // This deliberately broken copy must fail even after the root route
+    // was exercised. The actual nested index immediately above must pass.
+    const nested = base + "/nested/demo/";
+    const html = readFileSync(join(demo, "dist/index.html"), "utf8");
+    const broken = html.replace('"./view.json?', '"/view.json?');
+    assert.notEqual(broken, html);
+    await page.route(nested, route => route.fulfill({ contentType: "text/html", body: broken }), { times: 1 });
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().startsWith(base + "/view.json?")),
+      page.goto(nested),
+    ]);
+    assert.equal(response.status(), 404);
+    await page.getByText("Unavailable · Missing or stale assets").waitFor();
+    assert.equal(await host(page).count(), 0);
+    console.log("PASS nested host rejected absolute /view.json");
+
     if (!smoke) {
       for (const route of ["/old/", "/missing/", "/wrong-module/", "/wrong-style/"]) {
+        prefix = route;
         await page.goto(base + route);
         await page.getByText("Unavailable · Missing or stale assets").waitFor();
         assert.equal(await host(page).count(), 0);
@@ -92,7 +113,8 @@ async function staticSite(page, { scratch, demo, data, stale, smoke }) {
       return route.abort();
     };
     await page.route("**/*", block);
-    await ready(base + "/nested/demo/offline.html");
+    prefix = "/nested/demo/";
+    await ready(nested + "offline.html");
     assert.equal(extra, 0);
     await picture(page, "offline");
     await page.unroute("**/*", block);
