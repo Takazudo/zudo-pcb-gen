@@ -81,7 +81,10 @@ character limit. Keep immutable IDs when changing labels, references or paths.
   `assignments` overrides it per component, for example
   `{"lower":"core","tap":null}`. Omitting a default leaves unspecified
   components unassigned. Those parts remain on sheets and lack physical probes.
-  Blocks with unassigned work also get a logical compilation.
+  References must be unique on each board. Unassigned references are scoped
+  to their block. A partial block also gets a logical compilation using its
+  original Circuit references, which are unique within the definition.
+  Occurrence references stay in the view and in each design projection.
 - Provide 0–64 sheets. Each selects 1–256 distinct `block:component` occurrences.
   An optional short ASCII title supplies display text. Presentation order follows
   the sheet list and seeds automatic layout. A sheet can span boards and parts
@@ -198,12 +201,32 @@ frozen JSON value. Text and byte inputs are limited to 32 Mi units and JSON
 depth to 24. Treat labels as text. This is a structural consistency check,
 not authentication or external verification.
 
-- `parts[].pins` associates each stable pin with its scoped source and local
-  net. `nets[].sources` lists aliases. `objects` indexes by ID and owner.
+- `parts[].pins[].signal` and `sheets[].wires[].net` refer to `signals[].id`.
+  Each logical signal groups scoped author sources using intended links.
+  The signal ID stays the same if a part loses its placement. For example,
+  unassigning `stage:tap` and omitting that placement retains the three
+  schematic terminals of OUT while only two of them have pads.
+- `signals[].nets` lists the local projections. Each pin's `net` points into
+  `nets`, which records aliases in `sources` and the design in `board`.
+  A null board means an unassigned scope with no copper evidence. Use the
+  logical signal for schematic highlighting and the selected board's local
+  projection for physical highlighting. Crossed or missing assembly pairs
+  leave the intended schematic connections intact.
+- `symbols` records actual source pin IDs and numbers per circuit and symbol.
+  Reusable component IDs must have consistent values, symbols, footprint
+  bindings and pin assignments throughout their occurrences.
+  `inventory` preserves each assigned component's board readback reference,
+  value, footprint and paired terminals separately from the schematic data.
+  Readback requires agreement in both directions before reporting a match.
+  Missing or conflicting evidence invalidates the view. Regenerate earlier
+  draft views lacking these fields from the author inputs.
+- `objects` indexes by ID and owner.
   `reverse` lists sheet memberships and pin-to-pad arrays. Pads point back
   to pins. Follow a route's net or adjacent objects through `boards[].graph`.
 - Board `start`, `end`, `thickness`, copper primitives and model dimensions
-  use nm. Angles are clockwise microdegrees. Pads are front-side SMD, tracks
+  use nm. View validation reuses the generator's supported envelope checks,
+  including same-net pad and via overlap restrictions. Angles are clockwise
+  microdegrees. Pads are front-side SMD, tracks
   are layer-specific and vias span both layers. `boards[].nets[].groups`
   includes only islands with pads. Sheet placement and wire coordinates are
   display units from schematic-layout.

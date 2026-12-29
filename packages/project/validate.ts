@@ -1,9 +1,9 @@
-import { digest, nm, objectId, projectId, request } from "../contracts/index.ts";
-import { prefix } from "../circuit/index.ts";
+import { clockwise, digest, nm, objectId, projectId, request } from "../contracts/index.ts";
+import { geometry as checkGeometry, type Plan } from "../board-generator/layout.ts";
 import { readAssembly, readLink, vector } from "./assembly.ts";
 import { check, fields, freeze, id, list, lookup, match, member, parse, ref, scope, unique } from "./check.ts";
 import { localLabels, networks, type Net, type Part } from "./compose.ts";
-import { padId, placeholder, type Copper, type Geometry, type XY } from "./physical.ts";
+import { padId, placeholder, type BoardEntry, type Copper, type Geometry, type XY } from "./physical.ts";
 import { sheet } from "./read.ts";
 import { derive, type ViewV1 } from "./view.ts";
 
@@ -14,10 +14,9 @@ function part(v: unknown): Part {
   const symbol = id(p.symbol);
   const kind = p.kind;
   check(kind === "testpoint" || kind === "resistor" || kind === "capacitor", "Unsupported component");
-  check(ref(p.ref).startsWith(prefix[kind]), "Incorrect reference prefix");
   const count = kind === "testpoint" ? 1 : 2;
   const pins = list(p.pins, count, input => {
-    const pin = fields(input, "id number net source");
+    const pin = fields(input, "id number net source signal");
     const local = id(String(pin.id).split(":").at(-1));
     check(pin.id === "pin:" + key + ":" + symbol + ":" + local, "Invalid pin identity");
     const source = member(pin.source);
@@ -104,12 +103,6 @@ function geometry(input: unknown, parts: Part[], nets: Net[]): Geometry {
       const shape = p.kind === "testpoint" ? "circle" : "rect";
       check(c.shape === shape && (shape !== "circle" || width === height) && angle(c.angle) === body.angle,
         "Invalid pad geometry");
-      const dx = at[0]-body.at[0], dy = at[1]-body.at[1];
-      const direction = pin.number === "1" ? -1 : 1;
-      const [x,y] = [[1,0],[0,1],[-1,0],[0,-1]][body.angle / 90000000]!;
-      const [offset,w,h] = artwork.get(p.footprint)!;
-      check(dx === direction*x!*offset && dy === direction*y!*offset && width === w && height === h,
-        "Pad disagrees with synthetic artwork");
       return { kind: "pad", id: key, net, at, width, height, shape, angle: body.angle, pin: pin.id };
     }
     const route = id(key.split(":").at(-1));
@@ -126,7 +119,55 @@ function geometry(input: unknown, parts: Part[], nets: Net[]): Geometry {
   });
   unique(routes, "route");
   check(mapped.size === pins.length, "Missing pad");
-  return { id: design, thickness: dimension(b.thickness), start, end, models, names, copper };
+  const board = { id: design, thickness: dimension(b.thickness), start, end, models, names, copper };
+  checkEnvelopes(board,local);
+  return board;
+}
+
+function readInventory(input: unknown, parts: Part[]): BoardEntry[] {
+  const local = parts.filter(p => p.board);
+  const inventory = list(input,local.length,input => {
+    const row = fields(input,"board part ref value footprint terminals");
+    const p = lookup(local,objectId(row.part as string));
+    check(p.board && row.board === p.board && row.ref === p.ref && row.value === p.value && row.footprint === p.footprint,
+      "Board component evidence disagrees with " + p.id);
+    const terminals = list(row.terminals,p.pins.length,v => {
+      const t = fields(v,"pin number net");
+      const pin = lookup(p.pins,objectId(t.pin as string));
+      check(t.number === pin.number && t.net === pin.net, "Terminal evidence disagrees with " + pin.id);
+      return { pin: pin.id, number: pin.number, net: pin.net };
+    },p.pins.length);
+    unique(terminals.map(t => t.pin),"board terminal");
+    return { board:p.board, part:p.id, ref:p.ref, value:p.value, footprint:p.footprint, terminals };
+  },local.length);
+  unique(inventory.map(row => row.part),"board component");
+  return inventory;
+}
+
+// Reuse the generator's exact v1 envelope policy on the already decoded
+// display primitives. Connectivity alone cannot establish valid geometry.
+function checkEnvelopes(board: Geometry, local: Part[]) {
+  const point = ([x,y]: XY) => ({ frame:"board" as const, x,y });
+  const plan: Plan = {
+    start:point(board.start), end:point(board.end), thickness:board.thickness,
+    placements:new Map(board.models.map(m => [m.part,{ at:point(m.at), angle:clockwise(m.angle) }])),
+    segments:[], vias:[],
+  };
+  for (const c of board.copper) {
+    if (c.kind === "track") plan.segments.push({ ...c, start:point(c.start), end:point(c.end) });
+    if (c.kind === "via") plan.vias.push({ ...c, at:point(c.at) });
+  }
+  const pad = checkGeometry(plan);
+  for (const c of board.copper) {
+    if (c.kind !== "pad") continue;
+    const part = local.find(p => p.pins.some(pin => pin.id === c.pin))!;
+    const pin = lookup(part.pins,c.pin);
+    const [offset,width,height] = artwork.get(part.footprint)!;
+    check(c.width === width && c.height === height,"Invalid synthetic land size");
+    const centre = pad(c.id,c.net,part.id,
+      { frame:"local", x:nm(pin.number === "1" ? -offset : offset), y:nm(0) },c.width,c.height);
+    check(c.at[0] === centre.x && c.at[1] === centre.y,"Incorrect synthetic land position");
+  }
 }
 
 // Accept parsed JSON as well as UTF-8 or text. Never stringify a caller's
@@ -165,7 +206,7 @@ export function readView(input: unknown): ViewV1 {
     input = parse(input);
   }
   plain(input);
-  const v = fields(input, "version revision parts nets sheets boards ports links assembly objects reverse diagnostics");
+  const v = fields(input, "version revision parts symbols signals nets sheets inventory boards ports links assembly objects reverse diagnostics");
   check(v.version === 1, "Unsupported view version");
   const r = fields(v.revision, "project epoch sequence manifest");
   const revision = { ...request(projectId(id(r.project)),r.epoch as number,r.sequence as number),
@@ -195,6 +236,7 @@ export function readView(input: unknown): ViewV1 {
     return { ...row, name: signal(n.name) };
   }, expected.length);
   unique(nets.map(n => n.id), "net");
+  const inventory = readInventory(v.inventory,parts);
   const boards = list(v.boards, 16, b => geometry(b,parts,nets));
   for (const p of parts) {
     if (p.board) lookup(boards,p.board);
@@ -208,7 +250,7 @@ export function readView(input: unknown): ViewV1 {
     return sheet({ id, title, parts });
   }, 1);
   check(parts.every(p => sheets.some(s => s.parts.includes(p.id))), "Hidden occurrence");
-  const view = derive({ revision, parts, nets, ports, links, boards, assembly, sheets });
+  const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets });
   check(same(view,input), "Inconsistent view data or indices");
   return freeze(view);
 }

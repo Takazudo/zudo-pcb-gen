@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { example } from "../board-generator/examples.ts";
 import { updateBoard } from "../board-generator/index.ts";
-import { mmToNm, projectId, request, sameRevision } from "../contracts/index.ts";
+import { mmToNm, objectId, projectId, request, sameRevision } from "../contracts/index.ts";
 import { compileProject, ProjectError, readProject, readView, toView, worldPoint, type ViewV1 } from "./index.ts";
 import { divider, twoBoard } from "./examples.ts";
 import { encode } from "./check.ts";
+import { derive } from "./view.ts";
 
 const decode = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes));
 const front = "boards/front/board.json", circuit = "circuits/divider.json", assembly = "assembly.json";
@@ -336,4 +337,116 @@ test("portable labels and synthetic pad dimensions must match design evidence", 
   assert(pad.kind === "pad");
   pad.width = mmToNm("0.2");
   assert.throws(() => readView(resized));
+});
+
+function withoutTap() {
+  const p = edit();
+  p.manifest.blocks[0].assignments = { tap:null };
+  const layout = p.file(front);
+  layout.placements = layout.placements.filter((p: { component:string }) => p.component !== "tap");
+  p.save(front,layout);
+  return p;
+}
+
+test("an unassigned divider tap remains on the original three-terminal schematic wire", async () => {
+  const before = await edit().view(), after = await withoutTap().view();
+  const tap = "pin:stage:tap:point:tip";
+  const wire = (v: ViewV1) => v.sheets[0]!.wires.find(w => w.taps.some(key => key === tap))!;
+  assert.equal(wire(after).taps.length,3);
+  assert.deepEqual(wire(after),wire(before));
+  assert.equal(after.signals.length,3);
+  assert.equal(after.parts.find(p => p.id === "stage:tap")!.pins[0]!.signal,wire(after).net);
+  assert.deepEqual(after.sheets,before.sheets);
+  assert(!after.inventory.some(entry => entry.part === "stage:tap"));
+  assert.deepEqual(after.reverse.find(r => r.part === "stage:tap")!.pins[0]!.pads,[]);
+  const local = after.boards[0]!.nets.find(n => n.id.endsWith(":middle"))!;
+  assert.equal(local.groups.flat().length,2);
+});
+
+test("a partial block keeps reference scopes per board without duplicate compiler refs", async () => {
+  const p = withoutTap();
+  const d = p.file(circuit);
+  const { circuit: parallel, layout } = example("parallel");
+  const rc = decode(parallel);
+  for (const key of ["components","symbols","footprints","nets","constraints"]) d[key].push(...rc[key]);
+  p.save(circuit,d);
+  p.manifest.boards.push({ id:"core",file:"boards/core/board.json" });
+  p.save("boards/core/board.json",layout);
+  const block = p.manifest.blocks[0];
+  block.assignments = { tap:null,bleed:"core",shunt:"core" };
+  block.refs = { bleed:"R1",tap:"TP7" };
+  const snapshot = await p.build();
+  const v = readView(toView(snapshot));
+  assert.deepEqual(v.parts.filter(p => p.ref === "R1").map(p => p.board).sort(),["core","front"]);
+  const refs = snapshot.data.unassigned[0]!.compilation.circuit.components.map(c => c.ref);
+  assert.equal(new Set(refs).size,refs.length);
+  assert.equal(v.parts.find(p => p.id === "stage:tap")!.ref,"TP7");
+  assert.equal(v.inventory.filter(row => row.ref === "R1").length,2);
+  block.refs.lower = "R1";
+  await assert.rejects(p.build,/Duplicate/);
+});
+
+test("portable repeated definitions reject inconsistent values even for unassigned blocks", async () => {
+  const p = edit();
+  p.manifest.boards = [];
+  p.manifest.blocks = ["left","right"].map(id => ({ id,circuit:"divider" }));
+  const v = structuredClone(await p.view());
+  v.parts.find(part => part.id === "right:upper")!.value = "33k";
+  assert.throws(() => readView(v));
+});
+
+test("a symbol's actual pin IDs must agree with its numbers across component occurrences", async () => {
+  const p = edit();
+  p.manifest.boards = [];
+  delete p.manifest.blocks[0].board;
+  const v = structuredClone(await p.view());
+  const [a,b] = v.parts.find(part => part.id === "stage:upper")!.pins;
+  [a!.number,b!.number] = [b!.number,a!.number];
+  assert.throws(() => readView(v));
+});
+
+test("portable matched status needs independent component evidence on this board", async () => {
+  const original = await edit().view();
+  for (const override of [{ value:"33k" },{ ref:"R17" }]) {
+    const v = structuredClone(original);
+    Object.assign(v.parts.find(p => p.id === "stage:upper")!,override);
+    assert.throws(() => readView(v));
+  }
+});
+
+test("portable geometry rejects coincident same-net vias even with consistent contact indices", async () => {
+  const v = structuredClone(await edit().view());
+  const copper = v.boards[0]!.copper;
+  const via = copper.find(c => c.kind === "via")!;
+  copper.push({ ...via, id:objectId("board:front:via:duplicate") });
+  const rebuilt = derive(v);
+  assert.throws(() => readView(rebuilt),/overlaps the envelope/);
+});
+
+test("portable readback checks each assigned component and terminal against its own board", async () => {
+  const original = await edit(twoBoard).view();
+  const mutations: ((v: ViewV1) => void)[] = [
+    v => { v.inventory.pop(); },
+    v => { v.inventory[0]!.value = "33k"; },
+    v => { v.inventory[0]!.board = "front"; },
+    v => { v.inventory[0]!.footprint = "ZudoSynthetic:R_Narrow"; },
+    v => { v.inventory[0]!.terminals[0]!.number = "2"; },
+    v => { v.symbols[0]!.pins[0]!.id = "made-up"; },
+    v => { v.parts[0]!.pins[0]!.signal = objectId("signal:unknown"); },
+  ];
+  for (const mutate of mutations) {
+    const v = structuredClone(original);
+    mutate(v);
+    assert.throws(() => readView(JSON.stringify(v)),mutate.toString());
+  }
+});
+
+test("portable readback applies author envelope checks to overlapping same-net display pads", async () => {
+  const v = structuredClone(await edit().view());
+  const b = v.boards[0]!;
+  const tap = b.copper.find(c => c.id === "pad:front:stage:tap:probe:1");
+  const upper = b.copper.find(c => c.id === "pad:front:stage:upper:chip:2");
+  assert(tap?.kind === "pad" && upper?.kind === "pad" && tap.net === upper.net);
+  b.models.find(m => m.part === "stage:tap")!.at = tap.at = upper.at;
+  assert.throws(() => readView(derive(v)),/overlaps the envelope/);
 });

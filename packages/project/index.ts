@@ -35,7 +35,11 @@ async function build(project: Project) {
     if (!logical.parts.some(p => !p.board && p.id.startsWith(block.id + ":"))) continue;
     const { data, source } = lookup(project.circuits, block.circuit);
     const { connections, ...circuit } = data;
-    const components = circuit.components.map(c => ({
+    // The logical compiler has a single reference namespace. A partial
+    // block can have several independent board namespaces, so compile the
+    // original definition there. The view retains every occurrence's ref.
+    const partial = logical.parts.some(p => p.board && p.id.startsWith(block.id + ":"));
+    const components = partial ? circuit.components : circuit.components.map(c => ({
       ...c, ref: block.refs.find(r => r.id === c.id)?.value ?? c.ref,
     }));
     const result = await compileCircuit(local(data.project), encode({ ...circuit, components }));
@@ -44,8 +48,9 @@ async function build(project: Project) {
   }
   const sheets = presentation(project.sheets, logical.parts);
   const geometry = boards.map(b => b.geometry);
+  const inventory = boards.flatMap(b => b.inventory);
   const view = await at(assembly ? origins.at(-1)! : origins[0]!, () =>
-    derive({ ...logical, sheets, boards: geometry, revision, links, assembly }));
+    derive({ ...logical, sheets, inventory, boards: geometry, revision, links, assembly }));
   return { boards, unassigned, view: freeze(view) };
 }
 

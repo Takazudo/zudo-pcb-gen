@@ -1,21 +1,24 @@
 import { indexObjects, nm, objectId, type ObjectId, type Revision } from "../contracts/index.ts";
 import { layout } from "../schematic-layout/index.ts";
 import { compareLinks, worldPoint, type Assembly, type Link, type Port } from "./assembly.ts";
+import { definitions, schematic } from "./identity.ts";
 import { lookup } from "./check.ts";
 import type { Net, Part } from "./compose.ts";
-import { contacts, type Geometry } from "./physical.ts";
+import { contacts, type BoardEntry, type Geometry } from "./physical.ts";
 import type { Sheet } from "./read.ts";
 
 export type Base = {
   revision: Revision; parts: Part[]; nets: Net[]; ports: Port[]; links: Link[];
-  sheets: Sheet[]; boards: Geometry[]; assembly: Assembly | null;
+  sheets: Sheet[]; inventory: BoardEntry[]; boards: Geometry[]; assembly: Assembly | null;
 };
 
 type Category = "freshness" | "correspondence" | "continuity" | "models" | "assembly" | "external" | "assignment";
 type Finding = { category: Category; code: string; object: string; severity: "warning" | "info" | "error" };
 
 export function derive(base: Base) {
-  const { revision, parts, nets, ports, assembly } = base;
+  const { revision, parts, nets, ports, inventory, assembly } = base;
+  const symbols = definitions(parts);
+  const { signals, occurrences } = schematic(parts,nets,ports,base.links);
   const diagnostics: Finding[] = [];
   const report = (category: Category, state: string, object: string, severity: Finding["severity"] = "warning") =>
     diagnostics.push({ category, code: "project." + category + "." + state, object, severity });
@@ -29,6 +32,7 @@ export function derive(base: Base) {
   const add = (id: string, kind: string, owner: string | null = null) =>
     objects.push({ id: objectId(id), kind, owner });
   const boardId = (id: string | null) => id && "board:" + id;
+  for (const signal of signals) add(signal.id, "signal");
   for (const net of nets) add(net.id, "net", boardId(net.board));
   for (const part of parts) {
     add(part.id, "part", boardId(part.board));
@@ -39,9 +43,12 @@ export function derive(base: Base) {
   for (const link of links) add("link:" + link.id, "link");
   const sheets = base.sheets.map(s => {
     add("sheet:" + s.id, "sheet");
-    const selected = s.parts.map(key => lookup(parts, key));
+    const selected = s.parts.map(key => {
+      const p = lookup(occurrences,key);
+      return { ...p, pins: p.pins.map(pin => ({ ...pin, net: pin.signal })) };
+    });
     const used = new Set(selected.flatMap(p => p.pins.map(pin => pin.net)));
-    const drawing = layout({ parts: selected, nets: nets.filter(n => used.has(n.id)) });
+    const drawing = layout({ parts: selected, nets: signals.filter(n => used.has(n.id)) });
     return { ...s, width: drawing.width, height: drawing.height,
       placements: drawing.placements.map(p => ({ part: p.part.id, top: p.top, height: p.height,
         rows: p.rows.map(r => ({ pin: r.pin.id, y: r.y })) })),
@@ -90,7 +97,7 @@ export function derive(base: Base) {
   indexObjects(objects);
   const reverse = parts.map(part => ({ part: part.id, sheets: sheets.filter(s => s.parts.includes(part.id)).map(s => s.id),
     pins: part.pins.map(p => ({ pin: p.id, pads: pads.get(p.id) ?? [] })) }));
-  return { version: 1 as const, revision, parts, nets, sheets, boards, ports, links, assembly, objects, reverse, diagnostics };
+  return { version: 1 as const, revision, parts: occurrences, symbols, signals, nets, sheets, inventory, boards, ports, links, assembly, objects, reverse, diagnostics };
 }
 export type ViewV1 = ReturnType<typeof derive>;
 

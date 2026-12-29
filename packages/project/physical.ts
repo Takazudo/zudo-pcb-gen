@@ -23,6 +23,10 @@ export type Geometry = {
   id: string; start: XY; end: XY; thickness: Nm; models: Body[]; copper: Copper[];
   names: { id: ObjectId; name: string }[];
 };
+export type BoardEntry = {
+  board: string; part: ObjectId; ref: string; value: string; footprint: string;
+  terminals: { pin: ObjectId; number: string; net: ObjectId }[];
+};
 
 export const padId = (part: Part, number: string) =>
   objectId("pad:" + part.board + ":" + part.id + ":" + part.land + ":" + number);
@@ -46,6 +50,7 @@ export async function physical(project: Project, id: string, generation: Generat
   const net = (name: string) => names.find(n => "/" + n.name === name)!.id;
   const copper: Copper[] = [];
   const models: Body[] = [];
+  const inventory: BoardEntry[] = [];
   const physicalIds = new Map<string,ObjectId>();
   for (const symbol of sheet.parts) {
     const part = lookup(parts, reverse.get(symbol.id)!);
@@ -57,13 +62,22 @@ export async function physical(project: Project, id: string, generation: Generat
     const state = !supplied ? "missing" : supplied.library !== fp.library ? "mismatch" : "envelope";
     models.push({ part: part.id, at: xy(fp.anchor), angle: fp.angle, state,
       size: state === "envelope" ? supplied!.size : placeholder });
+    // Preserve readback metadata separately from display values. Neither
+    // UUIDs nor source paths are portable proof of correspondence.
+    check(fp.ref && fp.value, "Incomplete footprint evidence");
+    const terminals: BoardEntry["terminals"] = [];
+    inventory.push({ board: id, part: part.id, ref: fp.ref, value: fp.value, footprint: fp.library, terminals });
     for (const contact of symbol.pins) {
       const pin = part.pins.find(p => p.number === contact.number)!;
+      const projectedPin = compilation.circuit.connections.find(t => t.id === contact.id)!;
+      check(pin.id === "pin:" + part.id + ":" + part.symbol + ":" + projectedPin.pin,
+        "Wrong symbol contact in projection");
       const pads = pairing.onBoard(contact);
       check(pads.length === 1 && pin.net === reverse.get(contact.net), "Unrepresentable synthetic pad binding");
       for (const pad of pads) {
         check(pairing.onSheet(pad) === contact && fp.pads.includes(pad) && net(pad.net) === pin.net &&
           (pad.shape === "rect" || pad.shape === "circle"), "Inconsistent physical pad");
+        terminals.push({ pin: pin.id, number: pad.pin, net: net(pad.net) });
         const key = padId(part, pin.number);
         physicalIds.set(pad.id!, key);
         copper.push({ kind: "pad", id: key, pin: pin.id, net: pin.net, at: xy(pad.centre),
@@ -92,7 +106,7 @@ export async function physical(project: Project, id: string, generation: Generat
     check(JSON.stringify(expected) === JSON.stringify(lookup(graph.nets,n.id).groups.map(g => g.join()).sort()),
       "Contact graph disagrees with copper inspection");
   }
-  return { geometry, inspection, pairing, comparison, scene, physicalIds };
+  return { geometry, inventory, inspection, pairing, comparison, scene, physicalIds };
 }
 
 // Use the connectivity package's exact contact predicate. Rebuild all edges
