@@ -3,6 +3,7 @@ import type { ViewV1 } from "../project/view.ts";
 import { home, observeSize, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { PageCursor } from "../../apps/viewer/src/features/schematic/index.ts";
 import { connectors, path, probe, sameAssignment, scopes, type Board, type Probe } from "./probe.ts";
+import { assembly, drawAssembly } from "./assembly.ts";
 import { guides, pcb, scene, schematic } from "./render.ts";
 import type { Options } from "./mount.ts";
 
@@ -10,7 +11,7 @@ const titles={pcb:"PCB",schematic:"Schematic","3d":"3D",checks:"Checks",copper:"
 export type View=keyof typeof titles;
 const views=Object.keys(titles) as View[];
 const physical=(view:View)=>["pcb","copper","3d","guides"].includes(view);
-type Location={scope:string;sheet:string;view:View;id:string};
+type Location={scope:string;sheet:string;view:View;id:string;local?:boolean};
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text="") {
   const element=document.createElement(tag);
   element.textContent=text;
@@ -70,6 +71,49 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   let history:Location[]=[];
   let cursor:PageCursor={}, start="", notice="", stale="";
   let camera=home(), repaint=()=>{};
+  let stack:ReturnType<typeof assembly>|undefined, stackCamera=home(), isolated=false;
+  let hit:ReturnType<typeof drawAssembly>;
+  const concealed=new Set<string>();
+  function product() {
+    return location.view==="3d" && !!stack && !location.local && (!location.scope ||
+      stack.placed.some(o=>o.scope===location.scope));
+  }
+  function overview() {
+    isolated=false;
+    const copies=stack!.placed.filter(o=>o.local.board===board);
+    const scope=copies.find(o=>o.scope===location.scope)?.scope ??
+      (location.scope.startsWith("board:") && copies.length===1 ? copies[0]!.scope : "");
+    if (scope) concealed.delete(scope);
+    navigate({scope,id:scope ? location.id : "",local:false});
+  }
+  function stackDetails() {
+    const {placed,notes}=stack!;
+    const label=selected.part?.ref ?? selected.net?.name;
+    details.append(node("strong",location.scope ? [location.scope.slice(9),label].filter(Boolean).join(" · ") : "Product overview"));
+    for (const {id,scope} of placed) {
+      const shown=!concealed.has(scope);
+      const b=button((shown?"Hide ":"Show ")+id,()=>{
+        isolated=false;
+        if (shown) concealed.add(scope); else concealed.delete(scope);
+        if (shown && location.scope===scope) {
+          location={...location,id:"",scope:""};
+          start=search.value="";
+        }
+        render();
+      },shown);
+      b.dataset.occurrence=scope;
+      // Tab can leave a partly visible label clipped. Scroll only this
+      // Inspector and leave pointer targets in place during activation.
+      b.onfocus=()=>{
+        if (!b.matches(":focus-visible")) return;
+        const box=b.getBoundingClientRect(), frame=details.getBoundingClientRect();
+        if (box.left<frame.left || box.right>frame.right)
+          details.scrollLeft+=box.left-frame.left+(box.width-frame.width)/2;
+      };
+      details.append(b);
+    }
+    details.append(node("p",[...notes,"Rectangles only · Nominal thickness required · Illustrative"].join(" · ")));
+  }
   let opener:HTMLElement|SVGElement=trigger;
   const preferences=new Map<string,{cameras:Map<string,Camera>; hidden:Set<string>}>();
   // A queued first observation or a resize must not dismiss a newly
@@ -131,6 +175,11 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     if (next.view && !allowed.includes(next.view)) return;
     history.push(location);
     if (history.length>64) history.shift();
+    if (next.scope!==undefined && next.scope!==location.scope) {
+      concealed.delete(next.scope);
+      isolated=false;
+      if (next.scope.startsWith("instance:")) next.local=false;
+    }
     const changed=next.scope!==undefined && next.scope!==location.scope;
     if (changed) {start="";search.value="";}
     if (changed || next.sheet || next.id) cursor={};
@@ -142,6 +191,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     const previous=history.pop();
     if (!previous) return;
     location=previous;
+    isolated=false;
+    concealed.delete(location.scope);
     notice=start=search.value="";
     cursor={};
     render();
@@ -150,7 +201,13 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     if (!selectable) return;
     const target=probe(data,id);
     if (!target.valid) return;
-    if (target.design!== (design(scope) ?? null)) scope=target.design ? "board:"+target.design : "";
+    if (target.design!== (design(scope) ?? null)) {
+      if (product() && view==="3d" && target.design) {
+        const copies=stack!.placed.filter(o=>o.local.board.id===target.design && !concealed.has(o.scope));
+        if (copies.length!==1) {notice="Choose a visible instance for this selection";report();return;}
+        scope=copies[0]!.scope;
+      } else scope=target.design ? "board:"+target.design : "";
+    }
     const sheet=target.sheets.includes(location.sheet) ? location.sheet : target.sheets[0] ?? location.sheet;
     navigate({id,scope,sheet,view});
   }
@@ -189,6 +246,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     const item=selected.item ?? (pin && selected.pads.length===1
       ? board?.copper.find(c=>c.id===selected.pads[0]) : undefined);
     details.replaceChildren(node("h2","Inspector"));
+    if (product()) stackDetails();
     if (part) {
       details.append(node("h3",part.ref+" · "+part.value),node("small",part.id));
       const model=board?.models.find(m=>m.part===part.id);
@@ -273,6 +331,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   }
   function clearStage() {
     repaint=()=>{};
+    hit=undefined;
     const canvas=stage.querySelector("canvas");
     if (canvas) canvas.width=canvas.height=0;
     stage.replaceChildren();
@@ -280,15 +339,20 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   function render() {
     const active=document.activeElement;
     const focus=host.contains(active) && active instanceof Element ? active : null;
+    const occurrence=focus?.getAttribute("data-occurrence");
+    const anchor=occurrence && focus?.getBoundingClientRect();
     const key=focus?.getAttribute("data-object") ?? focus?.getAttribute("data-pick");
     const label=focus?.getAttribute("aria-label") ?? focus?.getAttribute("title");
     dismiss(false);
     const {view,scope,sheet,id}=location;
+    if (view==="3d" && data.assembly && allowed.includes(view)) stack ??= assembly(data);
+    const overviewMode=product();
     const choices=scopes(data);
     const page=data.sheets.find(s=>s.id===sheet);
     board=data.boards.find(b=>b.id===design(scope));
     selected=probe(data,id);
     host.dataset.view=view;
+    host.toggleAttribute("data-assembly",overviewMode);
     host.dataset.scope=scope;
     host.dataset.selected=id;
     host.dataset.revision=data.revision.manifest;
@@ -317,8 +381,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     preferences.set(scope,prefs);
     const {cameras,hidden}=prefs;
     const cameraKey=view==="schematic"?view+"/"+sheet:view;
-    camera=cameras.get(cameraKey) ?? home();
-    cameras.set(cameraKey,camera);
+    camera=overviewMode ? stackCamera : cameras.get(cameraKey) ?? home();
+    if (!overviewMode) cameras.set(cameraKey,camera);
     tools.replaceChildren();
     tools.hidden=view==="parts" || view==="checks";
     stage.classList.toggle("zpg-scroll",tools.hidden);
@@ -334,17 +398,51 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     }
     if (view==="3d" && flags?.pan!==false)
       tools.append(button("Turn",()=>{camera.yaw+=30;transform();}));
+    if (view==="3d" && stack && allowed.includes(view)) {
+      if (!overviewMode) tools.append(button("Assembly",overview));
+      else {
+        if (flags?.pan!==false) {
+          const turn=(tilt:number)=>{Object.assign(camera,{yaw:0,tilt});transform();};
+          tools.append(button("Front",()=>turn(0)),button("Rear",()=>turn(180)));
+        }
+        const isolate=button("Isolate",()=>{isolated=!isolated;render();},isolated && !!scope);
+        isolate.disabled=!scope;
+        const local=button("Local",()=>navigate({local:true}));
+        local.disabled=!scope;
+        tools.append(isolate,local,button("Reset",()=>{
+          isolated=false;
+          concealed.clear();
+          stackCamera=home();
+          render();
+        }));
+      }
+    }
     if (!allowed.includes(view)) stage.append(node("p","Unsupported or restricted view · Choose an available tab"));
-    else if (physical(view) && !board)
+    else if (physical(view) && !board && !overviewMode)
       stage.append(node("p",data.boards.length?"Choose an available board instance or design.":"Circuit only · No PCB available"));
     else if (view==="schematic")
       stage.append(page ? schematic(data,page,selected,cursor) : node("p","Unknown sheet · Choose a sheet"));
     else if (view==="parts" || view==="checks") reportView(view);
     else if (view==="guides") guides(stage,data,board!,selected);
     else if (view==="3d") {
-      const canvas=node("canvas"), ctx=canvas.getContext("2d");
+      const canvas=node("canvas"), ctx=canvas.getContext("2d",overviewMode ? {willReadFrequently:true} : undefined);
       if (!ctx) stage.append(node("p","3D unavailable · Canvas 2D unsupported"));
-      else {
+      else if (overviewMode) {
+        const visible=stack!.placed.filter(o=>!concealed.has(o.scope) && (!isolated || o.scope===scope));
+        if (!visible.length) stage.append(node("p",stack!.placed.length ? "All boards hidden · Show a board or reset" : "No located boards · Choose a local board"));
+        else {
+          canvas.setAttribute("aria-label","Assembly · "+visible.map(o=>o.id).join(", "));
+          stage.append(canvas);
+          repaint=()=>{
+            try {hit=drawAssembly(ctx,visible,camera,scope,selected);}
+            catch {
+              hit=undefined;
+              repaint=()=>{};
+              stage.replaceChildren(node("p","Assembly preview unavailable · Choose a local board"));
+            }
+          };
+        }
+      } else {
         canvas.setAttribute("aria-label","Illustrative board · "+board!.id);
         stage.append(canvas);
         repaint=()=>scene(data,board!,selected,ctx,camera);
@@ -354,9 +452,16 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     report();
     if (focus && !focus.isConnected) {
       const targets=host.querySelectorAll<HTMLElement|SVGElement>("button,[data-pick],select");
-      const next=[...targets].find(t=>key ? (t.dataset.object ?? t.dataset.pick)===key :
+      const next=[...targets].find(t=>occurrence ? t.dataset.occurrence===occurrence : key ? (t.dataset.object ?? t.dataset.pick)===key :
         label && (t.getAttribute("aria-label") ?? t.getAttribute("title"))===label);
       (next ?? stage).focus({preventScroll:true});
+      // WebKit can reset the Inspector scroll when its children are replaced.
+      // Anchor Hide/Show inside this mount, allowing for a wider replacement.
+      if (anchor && next) {
+        const box=next.getBoundingClientRect(), frame=details.getBoundingClientRect();
+        details.scrollLeft+=box.left-Math.max(frame.left,Math.min(anchor.left,frame.right-box.width));
+        details.scrollTop+=box.top-Math.max(frame.top,Math.min(anchor.top,frame.bottom-box.height));
+      }
     }
   }
   function transform() {
@@ -365,7 +470,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     repaint();
   }
   function fit() {
-    if (flags?.pan!==false) Object.assign(camera,{x:0,y:0,yaw:home().yaw,tilt:home().tilt});
+    if (flags?.pan!==false) Object.assign(camera,product()?{x:0,y:0}:{x:0,y:0,yaw:home().yaw,tilt:home().tilt});
     if (flags?.zoom!==false) camera.zoom=1;
     transform();
   }
@@ -414,6 +519,12 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   }
   stage.onclick=e=>{
     if (moved || (e.target as Element).closest("button,select")) return;
+    if (hit && selectable) {
+      const point=hit(e.clientX,e.clientY);
+      if (point?.id) pick(point.id,"3d",point.scope);
+      else if (point) navigate(point);
+      return;
+    }
     const t=target(e);
     if (t) pick(t.id);
   };
@@ -463,8 +574,10 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     else if (key==="0") fit();
     else if (["=","+","-"].includes(key)) zoom(key==="-"?.8:1.25);
     else if (key.startsWith("Arrow") && stage.contains(e.target as Node) && !tools.hidden && flags?.pan!==false) {
-      camera.x+=key==="ArrowLeft"?-24:key==="ArrowRight"?24:0;
-      camera.y+=key==="ArrowUp"?-24:key==="ArrowDown"?24:0;
+      const x=key==="ArrowLeft"?-1:key==="ArrowRight"?1:0;
+      const y=key==="ArrowUp"?-1:key==="ArrowDown"?1:0;
+      if (product() && !e.shiftKey) {camera.yaw+=x*10;camera.tilt+=y*10;}
+      else {camera.x+=x*24;camera.y+=y*24;}
       transform();
     } else return;
     e.preventDefault();
@@ -475,6 +588,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     const previous=data;
     const priorScopes=comparable ? scopes(data) : [];
     data=next;
+    stack=undefined;
+    if (!comparable) {stackCamera=home();concealed.clear();isolated=false;}
     const choices=scopes(data);
     notice="";
     if (!comparable) {
@@ -492,6 +607,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     } else {
       const retained=(scope:string)=>!scope || !!design(scope) &&
         design(scope)===priorScopes.find(c=>c.key===scope)?.design;
+      for (const scope of concealed) if (!retained(scope)) concealed.delete(scope);
+      if (!retained(location.scope)) isolated=false;
       for (const scope of preferences.keys()) if (!retained(scope)) preferences.delete(scope);
       if (!retained(location.scope)) {
         location={...location,scope:"",id:""};

@@ -25,7 +25,7 @@ export type Camera = ReturnType<typeof home>;
 type Shape = [number,number,number,number,number];
 const radians = (n:number)=>n*Math.PI/180;
 
-function aperture([x,y,w,h,angle]:Shape,shape="oval") {
+export function aperture([x,y,w,h,angle]:Shape,shape="oval") {
   const path = new Path2D();
   const radius = shape==="rect"?0:shape==="roundrect"?Math.min(w,h)/5:Math.min(w,h)/2;
   path.roundRect(-w/2,-h/2,w,h,radius);
@@ -94,60 +94,7 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera
   ctx.save();
   const [ox,oy] = project([0,0,z]);
   ctx.transform(a,b*c,-b,a*c,ox,oy);
-  ctx.clip(outline);
-  const finish=ctx.createLinearGradient(x0,y0,x1,y1);
-  finish.addColorStop(0,mask?"#266a5e":"#94794c");
-  finish.addColorStop(1,mask?"#10463f":"#665035");
-  ctx.fillStyle = finish;
-  ctx.fill(outline);
-  const layer = side===1?"F.Cu":"B.Cu";
-  const copper = (name:string)=>net && net===name?"#fff280":mask?"#329785":"#e69758";
-  for (const zone of scene.zones) if (!zone.keepout) for (const fill of zone.fills) {
-    if (fill.layer!==layer) continue;
-    ctx.beginPath();
-    for (const p of fill.points) ctx.lineTo(p.x/1e6,p.y/1e6);
-    ctx.fillStyle=copper(zone.net);
-    ctx.fill("evenodd");
-  }
-  ctx.lineCap = "round";
-  for (const trace of scene.traces) {
-    if (trace.layer!==layer) continue;
-    ctx.beginPath();
-    ctx.moveTo(trace.start.x/1e6,trace.start.y/1e6);
-    if (trace.mid) ctx.lineTo(trace.mid.x/1e6,trace.mid.y/1e6);
-    ctx.lineTo(trace.end.x/1e6,trace.end.y/1e6);
-    ctx.lineWidth=trace.width/1e6;
-    ctx.strokeStyle=copper(trace.net);
-    ctx.stroke();
-  }
-  for (const pad of scene.pads) if (pad.side===side) {
-    const [,y,,h]=pad.size;
-    const gold=ctx.createLinearGradient(0,y-h/2,0,y+h/2);
-    gold.addColorStop(0,"#ffe6a6");
-    gold.addColorStop(1,"#dba449");
-    ctx.fillStyle=pad.open && !(net && pad.net===net)?gold:copper(pad.net);
-    ctx.fill(aperture(pad.size,pad.shape));
-  }
-  for (const line of scene.silk) if (line.side===side) {
-    ctx.beginPath();
-    ctx.moveTo(...line.start);
-    ctx.lineTo(...line.end);
-    ctx.strokeStyle="#f3faef";
-    ctx.lineWidth=line.width;
-    ctx.stroke();
-  }
-  for (const hole of scene.holes) {
-    const path=aperture(hole);
-    ctx.save();
-    ctx.clip(path);
-    ctx.fillStyle="#785935";
-    ctx.fill(path);
-    // Restrict the through opening to the overlap of the two projected rims.
-    ctx.globalCompositeOperation="destination-out";
-    ctx.translate(b*s*side*thickness/c,a*s*side*thickness/c);
-    ctx.fill(path);
-    ctx.restore();
-  }
+  paintLayer(ctx,scene,outline,side,mask,net,[b*s*side*thickness/c,a*s*side*thickness/c]);
   ctx.restore();
   components(side);
   for (const {centre,layers} of markers) {
@@ -205,5 +152,66 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera
       ctx.fillText(text,u,v+4);
       break;
     }
+  }
+}
+
+// Draw in the board frame under the caller's projected face transform.
+// rim is the opposite opening projected back onto the visible face.
+export function paintLayer(ctx:CanvasRenderingContext2D,scene:Surface,outline:Path2D,side:number,
+  mask:boolean,net:string|undefined,rim:[number,number]) {
+  const [x0,y0,x1,y1]=scene.bounds;
+  ctx.clip(outline);
+  const finish=ctx.createLinearGradient(x0,y0,x1,y1);
+  finish.addColorStop(0,mask?"#266a5e":"#94794c");
+  finish.addColorStop(1,mask?"#10463f":"#665035");
+  ctx.fillStyle = finish;
+  ctx.fill(outline);
+  const layer = side===1?"F.Cu":"B.Cu";
+  const copper = (name:string)=>net && net===name?"#fff280":mask?"#329785":"#e69758";
+  for (const zone of scene.zones) if (!zone.keepout) for (const fill of zone.fills) {
+    if (fill.layer!==layer) continue;
+    ctx.beginPath();
+    for (const p of fill.points) ctx.lineTo(p.x/1e6,p.y/1e6);
+    ctx.fillStyle=copper(zone.net);
+    ctx.fill("evenodd");
+  }
+  ctx.lineCap = "round";
+  for (const trace of scene.traces) {
+    if (trace.layer!==layer) continue;
+    ctx.beginPath();
+    ctx.moveTo(trace.start.x/1e6,trace.start.y/1e6);
+    if (trace.mid) ctx.lineTo(trace.mid.x/1e6,trace.mid.y/1e6);
+    ctx.lineTo(trace.end.x/1e6,trace.end.y/1e6);
+    ctx.lineWidth=trace.width/1e6;
+    ctx.strokeStyle=copper(trace.net);
+    ctx.stroke();
+  }
+  for (const pad of scene.pads) if (pad.side===side) {
+    const [,y,,h]=pad.size;
+    const gold=ctx.createLinearGradient(0,y-h/2,0,y+h/2);
+    gold.addColorStop(0,"#ffe6a6");
+    gold.addColorStop(1,"#dba449");
+    ctx.fillStyle=pad.open && !(net && pad.net===net)?gold:copper(pad.net);
+    ctx.fill(aperture(pad.size,pad.shape));
+  }
+  for (const line of scene.silk) if (line.side===side) {
+    ctx.beginPath();
+    ctx.moveTo(...line.start);
+    ctx.lineTo(...line.end);
+    ctx.strokeStyle="#f3faef";
+    ctx.lineWidth=line.width;
+    ctx.stroke();
+  }
+  for (const hole of scene.holes) {
+    const path=aperture(hole);
+    ctx.save();
+    ctx.clip(path);
+    ctx.fillStyle="#785935";
+    ctx.fill(path);
+    // Restrict the through opening to the overlap of the two projected rims.
+    ctx.globalCompositeOperation="destination-out";
+    ctx.translate(...rim);
+    ctx.fill(path);
+    ctx.restore();
   }
 }

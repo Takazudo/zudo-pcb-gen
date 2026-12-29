@@ -1,3 +1,4 @@
+import { assemblyBrowser, occurrenceFocus, stackSample } from "./assembly.browser.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
@@ -63,7 +64,8 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   const temp=mkdtempSync(join(tmpdir(),"viewer-browser-"));
   t.after(()=>rmSync(temp,{recursive:true,force:true}));
   const run=(path:string,...args:string[])=>execFileSync(process.execPath,[resolve(path),...args],{cwd:temp,stdio:"pipe"});
-  const pack=join(temp,"package"), again=join(temp,"repeat"), site=join(temp,"site");
+  const pack=join(temp,"package"), again=join(temp,"repeat");
+  let site=join(temp,"site");
   run("tools/pack-viewer.mjs",pack);
   run("tools/pack-viewer.mjs",again);
   run("apps/viewer/build.mjs","--fixture","divider",site);
@@ -75,7 +77,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "030d970cfa63f0f0885e32a27a8c2aac2c372bd23756a55d195b07c7b77bec62");
+    "718cbbaa72ef3c2327d12b0b30bc0bf87542c8264a57650079666c923a39b4a1");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -454,6 +456,14 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     }
     await a.locator("text").filter({hasText:"R12345.2"}).click();
     assert.equal(await selected(),upper);
+  });
+  await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
+  await t.test("occurrence toggles stay visible in the compact Inspector",async()=>{
+    const data=await stackSample(true);
+    const {stageProject}=await import(resolve("tools/pack-viewer.mjs"));
+    site=join(temp,"stack");
+    stageProject(pack,site,data);
+    await occurrenceFocus(page,base,data);
   });
   assert.deepEqual(errors,[]);
 });

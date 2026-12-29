@@ -159,7 +159,7 @@ export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Pro
   drawing.setAttribute("viewBox",[0,top-40,720,bottom-top+80].join(" "));
 }
 
-export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {
+export function localScene(data:ViewV1, board:Board) {
   const [x,y]=board.start, [u,v]=board.end;
   const thickness=mm(board.thickness);
   const traces:Surface["traces"][number][]=[];
@@ -185,9 +185,16 @@ export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRender
     else surface.pads.push({net:c.net,open:true,side:1,shape:c.shape,
       size:[mm(c.at[0]),mm(c.at[1]),mm(c.width),mm(c.height),mm(c.angle)]});
   }
-  const marks = board.copper.filter(c=>c===selected.item || selected.pads.includes(c.id)).map(c=>({
+  return surface;
+}
+
+export function markers(board:Board,selected:Probe) {
+  return board.copper.filter(c=>c===selected.item || selected.pads.includes(c.id)).map(c=>({
     centre:c.kind==="track" ? {x:(c.start[0]+c.end[0])/2,y:(c.start[1]+c.end[1])/2} : point(c.at),
     layers:c.kind==="via"?["*.Cu"]:[c.kind==="track"?c.layer:"F.Cu"],
   }));
-  paint(ctx,surface,camera,true,true,selected.net?.id,marks);
+}
+
+export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {
+  paint(ctx,localScene(data,board),camera,true,true,selected.net?.id,markers(board,selected));
 }
