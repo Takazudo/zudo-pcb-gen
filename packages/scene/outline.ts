@@ -5,14 +5,23 @@ type XY = [number, number];
 const same = (a:XY,b:XY) => a[0]===b[0] && a[1]===b[1];
 const turn = 2*Math.PI;
 const vertexLimit = 4096;
-const error = .01; // maximum chord sagitta in board mm
+const nmPerMm = 1e6;
+const error = .01*nmPerMm; // maximum chord sagitta in nm
+const mm = ([x,y]:XY):XY => [x/nmPerMm,y/nmPerMm];
 
 function point(node:Form):XY {
   if (node.items.length!==2) throw Error("Invalid outline coordinate");
-  return [mmToNm(value(node))/1e6,mmToNm(value(node,1))/1e6];
+  return [mmToNm(value(node)),mmToNm(value(node,1))];
 }
 
-function cross([x,y]:XY,[u,v]:XY,[a,b]:XY) {
+// Keep native integer nm exact. Use a finer binary grid for predicates on
+// sampled vertices only, without snapping the points sent to the renderer.
+const scale=2**20;
+type Vertex={x:bigint;y:bigint;point:XY};
+function vertex(point:XY):Vertex {
+  return {x:BigInt(Math.round(point[0]*scale)),y:BigInt(Math.round(point[1]*scale)),point};
+}
+function cross({x,y}:Vertex,{x:u,y:v}:Vertex,{x:a,y:b}:Vertex) {
   return (u-x)*(b-y)-(v-y)*(a-x);
 }
 
@@ -21,7 +30,7 @@ function cross([x,y]:XY,[u,v]:XY,[a,b]:XY) {
 function curve(start:XY,end:XY,centre:XY,direction:number) {
   const [x,y]=centre;
   const radius=Math.hypot(start[0]-x,start[1]-y);
-  if (!radius || radius>1e6 || !Number.isFinite(radius)) throw Error("Invalid or oversized outline radius");
+  if (!radius || radius>1e6*nmPerMm || !Number.isFinite(radius)) throw Error("Invalid or oversized outline radius");
   const angle=([u,v]:XY)=>Math.atan2(v-y,u-x);
   const from=angle(start);
   const distance=(a:number)=>(direction*(a-from)+turn)%turn;
@@ -30,7 +39,7 @@ function curve(start:XY,end:XY,centre:XY,direction:number) {
   const axes:XY[]=[[x+radius,y],[x,y+radius],[x-radius,y],[x,y-radius]];
   const stops=axes.map((p,i)=>({p,d:distance(i*Math.PI/2)}))
     .filter(({d})=>d>1e-12 && d<sweep-1e-12).sort((a,b)=>a.d-b.d);
-  const step=Math.min(Math.PI/12,2*Math.acos(1-error/radius));
+  const step=Math.min(Math.PI/12,2*Math.acos(Math.max(-1,1-error/radius)));
   const points=[start];
   let previous=0;
   for (const {p,d} of [...stops,{p:end,d:sweep}]) {
@@ -49,7 +58,7 @@ function curve(start:XY,end:XY,centre:XY,direction:number) {
 function arc(a:XY,m:XY,b:XY) {
   const [x,y]=a;
   const u=m[0]-x, v=m[1]-y, w=b[0]-x, h=b[1]-y;
-  const det=cross(a,m,b);
+  const det=Number(cross(vertex(a),vertex(m),vertex(b)))/(scale*scale);
   if (Math.abs(det)<=1e-12*Math.hypot(u,v)*Math.hypot(w,h)) throw Error("Degenerate outline arc");
   const r=u*u+v*v, s=w*w+h*h;
   const centre:XY=[x+(r*h-s*v)/(2*det),y+(s*u-r*w)/(2*det)];
@@ -57,12 +66,12 @@ function arc(a:XY,m:XY,b:XY) {
   return curve(a,m,centre,sign).concat(curve(m,b,centre,sign).slice(1));
 }
 
-function inside([x,y]:XY,loop:XY[]) {
+function inside(p:Vertex,loop:Vertex[]) {
   let result=false;
-  let [u,v]=loop.at(-1)!;
-  for (const [a,b] of loop) {
-    if ((b>y)!==(v>y) && x<(u-a)*(y-b)/(v-b)+a) result=!result;
-    u=a; v=b;
+  let a=loop.at(-1)!;
+  for (const b of loop) {
+    if ((b.y>p.y)!==(a.y>p.y) && (cross(a,b,p)>0n)===(b.y>a.y)) result=!result;
+    a=b;
   }
   return result;
 }
@@ -73,14 +82,16 @@ function distanceToSegment(p:XY,a:XY,b:XY) {
   return Math.hypot(u-t*x,v-t*y);
 }
 
-function classify(loops:XY[][],curved:boolean) {
-  const segments:{a:XY;b:XY;loop:XY[];index:number}[]=[];
+function classify(contours:XY[][],curved:boolean) {
+  const loops=contours.map(loop=>loop.map(vertex));
+  const segments:{a:Vertex;b:Vertex;loop:Vertex[];index:number}[]=[];
   for (const loop of loops) {
     if (loop.length<3) throw Error("Degenerate board outline");
-    let area=0;
+    let area=0n;
     loop.forEach((a,index)=>{
       const b=loop[(index+1)%loop.length]!, p=loop.at(index-1)!;
-      if (same(a,b) || (!cross(p,a,b) && (a[0]-p[0])*(b[0]-a[0])+(a[1]-p[1])*(b[1]-a[1])<0))
+      if ((a.x===b.x && a.y===b.y) ||
+          (!cross(p,a,b) && (a.x-p.x)*(b.x-a.x)+(a.y-p.y)*(b.y-a.y)<0n))
         throw Error("Degenerate board outline");
       area+=cross(loop[0]!,a,b);
       segments.push({a,b,loop,index});
@@ -90,18 +101,20 @@ function classify(loops:XY[][],curved:boolean) {
   // Bound pairwise intersection checks by the global vertex budget.
   for (let i=0;i<segments.length;i++) {
     const {a,b,loop,index}=segments[i]!;
+    const [x,y]=a.point, [u,v]=b.point;
     for (let j=i+1;j<segments.length;j++) {
       const {a:c,b:d,loop:other,index:k}=segments[j]!;
       if (other===loop && (k===index+1 || k-index===loop.length-1)) continue;
-      // Chords can hide a tangency between rings. Reject separations within
-      // their combined approximation error rather than infer a cutout.
-      const gap=curved && loop!==other ? 2*error : 0;
-      if (Math.max(a[0],b[0])+gap<Math.min(c[0],d[0]) || Math.max(c[0],d[0])+gap<Math.min(a[0],b[0]) ||
-          Math.max(a[1],b[1])+gap<Math.min(c[1],d[1]) || Math.max(c[1],d[1])+gap<Math.min(a[1],b[1])) continue;
-      if (cross(a,b,c)*cross(a,b,d)<=0 && cross(c,d,a)*cross(c,d,b)<=0)
+      // Chords can hide a tangency between rings. Account for their
+      // combined sagitta and predicate rounding on sampled contours.
+      const gap=curved ? (loop===other?0:2*error)+2/scale : 0;
+      const [l,m]=c.point, [r,s]=d.point;
+      if (Math.max(x,u)+gap<Math.min(l,r) || Math.max(l,r)+gap<Math.min(x,u) ||
+          Math.max(y,v)+gap<Math.min(m,s) || Math.max(m,s)+gap<Math.min(y,v)) continue;
+      if (cross(a,b,c)*cross(a,b,d)<=0n && cross(c,d,a)*cross(c,d,b)<=0n)
         throw Error("Intersecting or touching board outline");
-      if (gap && Math.min(distanceToSegment(a,c,d),distanceToSegment(b,c,d),
-        distanceToSegment(c,a,b),distanceToSegment(d,a,b))<=gap)
+      if (gap && Math.min(distanceToSegment(a.point,c.point,d.point),distanceToSegment(b.point,c.point,d.point),
+        distanceToSegment(c.point,a.point,b.point),distanceToSegment(d.point,a.point,b.point))<=gap)
         throw Error("Ambiguous or touching outline loops");
     }
   }
@@ -109,7 +122,7 @@ function classify(loops:XY[][],curved:boolean) {
   for (const loop of loops) {
     const parents=loops.filter(other=>loop!==other && inside(loop[0]!,other));
     if (parents.length>1) throw Error("Nested outline islands unsupported");
-    (parents.length?cutouts:outer).push(loop);
+    (parents.length?cutouts:outer).push(loop.map(v=>mm(v.point)));
   }
   if (outer.length!==1) throw Error("Multiple outer outline loops unsupported");
   return {outline:outer[0]!,cutouts};

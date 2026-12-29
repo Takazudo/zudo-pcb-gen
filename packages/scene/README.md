@@ -25,10 +25,15 @@ points and axis extrema. The preview permits 4096 vertices total and radii
 up to 1,000,000 mm.
 
 Open or branching chains, degenerate contours, multiple outer boards, nested
-islands, footprint Edge.Cuts and unsupported shapes produce errors. Intersection
-checks use the sampled contours. When curves are present, separate contours
-within 0.02 mm of each other are ambiguous and rejected. These checks do not
-verify native geometry or component collisions. Occlusion uses painter ordering. Body seating, nominal thickness, finishes, pad outlines
+islands, footprint Edge.Cuts and unsupported shapes produce errors. Orientation,
+area and containment checks preserve integer nanometres for source points.
+The same checks use a 2⁻²⁰ nm grid for computed chord vertices. This extra
+precision only limits numerical rounding. Curves remain approximations, so
+a self-contact between samples on one contour may be missed. With curves
+present, separate contours within 0.02 mm plus a rounding margin are rejected
+as ambiguous. These checks do not verify native geometry or component collisions.
+
+Occlusion uses painter ordering. Body seating, nominal thickness, finishes, pad outlines
 and mask openings are illustrative. Only outer copper, stored fills, through
 vias and board-level line silk are shown. No mask expansion, silk text,
 footprint graphics or internal stack reconstruction. Arc tracks use two

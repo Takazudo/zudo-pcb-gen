@@ -137,3 +137,31 @@ test("reject ambiguous, unsupported and oversized contours explicitly",async ()=
   await assert.rejects(contour("gr_circle (center 0 0) (end 50000 0)"),/vertex limit/);
   await assert.rejects(contour(...Array(150).fill(circle)),/vertex limit/);
 });
+
+test("decimal outline degeneracy and contact use exact nanometres", async ()=>{
+  const line="gr_poly (pts (xy 3.2 9.6) (xy 6.4 19.2) (xy 9.6 28.8))";
+  const outer="gr_poly (pts (xy 3.2 9.6) (xy 9.6 28.8) (xy 96 0))";
+  const inner=(x:string)=>`gr_poly (pts (xy ${x} 19.2) (xy 32 16) (xy 32 19.2))`;
+  await assert.rejects(contour(line),/Degenerate/);
+  await assert.rejects(contour(outer,inner("6.4")),/touching/);
+  await assert.rejects(contour(outer,inner("6.399999")),/Intersecting/);
+  assert.equal((await contour(outer,inner("6.400001"))).cutouts.length,1);
+});
+
+test("tiny circles and semicircles respect the 15 degree step across the acos boundary", async ()=>{
+  for (const radius of [.004,.004999,.005,.005001]) {
+    for (const edges of [
+      [`gr_circle (center 0 0) (end ${radius} 0)`],
+      [`gr_arc (start ${radius} 0) (mid 0 ${radius}) (end -${radius} 0)`,
+        `gr_line (start -${radius} 0) (end ${radius} 0)`]
+    ]) {
+      const {outline}=await contour(...edges);
+      assert.ok(outline.length>=(edges.length===1?24:13));
+      const arc=edges.length===1?[...outline,outline[0]!]:outline;
+      for (let i=1;i<arc.length;i++) {
+        const [x,y]=arc[i-1]!, [u,v]=arc[i]!;
+        assert.ok(Math.hypot(x-u,y-v)<=2*radius*Math.sin(Math.PI/24)+1e-12);
+      }
+    }
+  }
+});

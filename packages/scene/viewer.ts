@@ -181,6 +181,18 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
   await page.getByText(/Stale · Degenerate outline arc/).waitFor();
   assert.equal(await pixels(),last);
 
+  for (const [edges,message] of [
+    ["(gr_poly (pts (xy 3.2 9.6) (xy 6.4 19.2) (xy 9.6 28.8)) (layer Edge.Cuts))",
+      /Stale · Degenerate board outline/],
+    ["(gr_poly (pts (xy 3.2 9.6) (xy 9.6 28.8) (xy 96 0)) (layer Edge.Cuts))"+
+      "(gr_poly (pts (xy 6.4 19.2) (xy 32 16) (xy 32 19.2)) (layer Edge.Cuts))",
+      /Stale · Intersecting or touching board outline/],
+  ] as const) {
+    await load(Buffer.from(fixture.toString().replace(/\(gr_rect .*/,edges)));
+    await page.getByText(message).waitFor();
+    assert.equal(await pixels(),last);
+  }
+
   await page.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null;});
   await page.reload();
   await page.locator("#stage svg").waitFor();
