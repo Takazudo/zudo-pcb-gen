@@ -1,3 +1,4 @@
+import { contours } from "./outline.ts";
 import { mmToNm, projectId, request, type Point } from "../contracts/index.ts";
 import { importProject, type Board, type Form } from "../kicad/index.ts";
 import { children, need, one, optional, value } from "../kicad/sexpr.ts";
@@ -11,40 +12,6 @@ export type Manifest = ReadonlyMap<string, readonly Box[]>;
 export type Scene = Awaited<ReturnType<typeof readScene>>;
 const mm = (nm:number) => nm / 1e6;
 const xy = (p:Point<"board">):XY => [mm(p.x),mm(p.y)];
-const same = (a:XY,b:XY) => a[0]===b[0] && a[1]===b[1];
-
-function perimeter(edges:Board["outlines"]) {
-  const first = edges[0];
-  if (!first) throw Error("Missing board outline");
-  const [a,b] = first.points.map(xy);
-  if (first.kind==="gr_rect" && edges.length===1 && a && b)
-    return [a,[b[0],a[1]] as XY,b,[a[0],b[1]] as XY];
-  if (first.kind==="gr_poly" && edges.length===1) return first.points.map(xy);
-  const neighbours = new Map<string,XY[]>();
-  function link(a:XY,b:XY) {
-    const list = neighbours.get(String(a)) ?? [];
-    list.push(b);
-    neighbours.set(String(a),list);
-  }
-  for (const edge of edges) {
-    const [start,end] = edge.points.map(xy);
-    if (edge.kind!=="gr_line" || !start || !end) throw Error("Unsupported board outline");
-    link(start,end);
-    link(end,start);
-  }
-  if (!a || !b || [...neighbours.values()].some(n=>n.length!==2)) throw Error("Open or branching outline");
-  const result = [a];
-  let next = b;
-  while (!same(next,a) && result.length<=edges.length) {
-    const previous = result.at(-1)!;
-    result.push(next);
-    const candidate = neighbours.get(String(next))!.find(p=>!same(p,previous));
-    if (!candidate) throw Error("Degenerate outline");
-    next = candidate;
-  }
-  if (result.length!==edges.length) throw Error("Multiple outline loops unsupported");
-  return result;
-}
 
 function triple(node:Form,key:string,defaults:XYZ):XYZ {
   const group = one(node,key);
@@ -91,7 +58,7 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
     if (children(fp).some(item=>optional(item,"layer")==="Edge.Cuts"))
       throw Error("Unsupported footprint Edge.Cuts · cannot display this outline");
   }
-  const outline = perimeter(board.outlines);
+  const {outline,cutouts,curved} = contours(root);
   const bounds: [number,number,number,number] = [Infinity,Infinity,-Infinity,-Infinity];
   for (const [x,y] of outline) {
     bounds[0]=Math.min(bounds[0],x);
@@ -99,17 +66,12 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
     bounds[2]=Math.max(bounds[2],x);
     bounds[3]=Math.max(bounds[3],y);
   }
-  if (outline.length<3 || bounds[0]>=bounds[2] || bounds[1]>=bounds[3]) throw Error("Degenerate board outline");
-  const area = outline.reduce((sum,[x,y],i)=>{
-    const [u,v] = outline.at(i-1)!;
-    return sum + (x-bounds[0])*(v-bounds[1]) - (y-bounds[1])*(u-bounds[0]);
-  },0);
-  if (!area) throw Error("Degenerate board outline");
   const thickness = board.thickness ? mm(board.thickness) : 1.6;
   const holes:Aperture[] = [];
   const pads:{shape:string; size:Aperture; side:Side; net:string; open:boolean}[] = [];
   const models:ReturnType<typeof body>[] = [];
   const warnings = new Set<string>();
+  if (curved) warnings.add("Curved outline approximated with chords");
   if (!board.thickness) warnings.add("Thickness assumed");
   if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
   if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
@@ -171,5 +133,5 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
       throw Error("Invalid silk line · check endpoints and positive stroke width");
     }
   });
-  return {outline,bounds,thickness,holes,pads,models,silk,traces:board.traces,zones:board.zones,warnings:[...warnings]};
+  return {outline,cutouts,bounds,thickness,holes,pads,models,silk,traces:board.traces,zones:board.zones,warnings:[...warnings]};
 }

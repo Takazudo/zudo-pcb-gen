@@ -77,7 +77,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "718cbbaa72ef3c2327d12b0b30bc0bf87542c8264a57650079666c923a39b4a1");
+    "203777a8e28ca826741a95b1fcd3ddb8c974861e4917e4788cdc73b50adb35d9");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
