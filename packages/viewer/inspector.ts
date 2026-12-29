@@ -332,6 +332,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     const active=document.activeElement;
     const focus=host.contains(active) && active instanceof Element ? active : null;
     const occurrence=focus?.getAttribute("data-occurrence");
+    const anchor=occurrence && focus?.getBoundingClientRect();
     const key=focus?.getAttribute("data-object") ?? focus?.getAttribute("data-pick");
     const label=focus?.getAttribute("aria-label") ?? focus?.getAttribute("title");
     dismiss(false);
@@ -446,6 +447,13 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       const next=[...targets].find(t=>occurrence ? t.dataset.occurrence===occurrence : key ? (t.dataset.object ?? t.dataset.pick)===key :
         label && (t.getAttribute("aria-label") ?? t.getAttribute("title"))===label);
       (next ?? stage).focus({preventScroll:true});
+      // WebKit can reset the Inspector scroll when its children are replaced.
+      // Anchor Hide/Show inside this mount, allowing for a wider replacement.
+      if (anchor && next) {
+        const box=next.getBoundingClientRect(), frame=details.getBoundingClientRect();
+        details.scrollLeft+=box.left-Math.max(frame.left,Math.min(anchor.left,frame.right-box.width));
+        details.scrollTop+=box.top-Math.max(frame.top,Math.min(anchor.top,frame.bottom-box.height));
+      }
     }
   }
   function transform() {

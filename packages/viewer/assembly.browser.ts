@@ -136,3 +136,42 @@ export async function assemblyBrowser(page:Page,url:string,shot:(page:Page,label
   await check("panel","front:upper");
   await page.evaluate(()=>window.a.dispose());
 }
+
+export async function occurrenceFocus(page:Page,base:string,data:Awaited<ReturnType<typeof stackSample>>) {
+  await page.setViewportSize({width:390,height:900});
+  for (const route of ["/","/nested/index.html","/offline.html","/embed"]) {
+    await page.goto(base+route);
+    if (route==="/embed") {
+      await page.waitForFunction(()=>!!window.mount);
+      await page.evaluate(data=>{
+        window.a=window.mount(document.getElementById("a")!,{data,height:850});
+      },data);
+    }
+    await page.getByRole("button",{name:"3D",exact:true}).click();
+    await page.locator(".zpg-stage").focus();
+    for (let i=0;i<3;i++) await page.keyboard.press("Tab");
+    // Measure before any locator action can scroll a clipped replacement into view.
+    async function position(name:string,keyboard:boolean) {
+      const box=await page.locator('[data-occurrence="instance:panel"]').evaluate(async b=>{
+        await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+        const r=b.getBoundingClientRect(), parent=b.parentElement!.getBoundingClientRect();
+        return {text:b.textContent,focused:b===document.activeElement,outline:getComputedStyle(b).outlineWidth,
+          x:r.x,y:r.y,width:r.width,height:r.height,visible:r.left>=Math.max(0,parent.left) &&
+          r.right<=Math.min(innerWidth,parent.right) && r.top>=Math.max(0,parent.top) &&
+          r.bottom<=Math.min(innerHeight,parent.bottom)};
+      });
+      assert.equal(box.text,name+" panel");
+      assert.ok(box.focused && box.visible && box.width>0 && box.height>0,route+" "+JSON.stringify(box));
+      if (keyboard) assert.equal(box.outline,"2px");
+      return box;
+    }
+    const start=await position("Hide",true);
+    for (const keyboard of [true,false]) for (const name of ["Show","Hide"]) {
+      if (keyboard) await page.keyboard.press("Enter");
+      else await page.mouse.click(start.x+start.width/2,start.y+start.height/2);
+      const current=await position(name,keyboard);
+      assert.ok(Math.abs(current.x-start.x)<=1 && Math.abs(current.y-start.y)<=1,route+" moved "+name);
+    }
+    if (route==="/embed") await page.evaluate(()=>window.a.dispose());
+  }
+}
