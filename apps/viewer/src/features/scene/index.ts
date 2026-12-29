@@ -110,6 +110,9 @@ export function sceneView(manifest?:Manifest) {
     project.mode(true);
     void load(project.pcb,project.filename,project.selection().net);
   }
+  // Completion can run during resize delivery. Both status and controls
+  // change the canvas layout. Recheck the load revision after the frame.
+  const nextFrame=()=>new Promise<void>(done=>requestAnimationFrame(()=>done()));
   async function load(blob:Blob,label:string,net?:string) {
     const token=++revision;
     loading=true;
@@ -119,6 +122,7 @@ export function sceneView(manifest?:Manifest) {
       const bytes=new Uint8Array(await blob.arrayBuffer());
       if (token!==revision) return;
       const next=await readScene(bytes,manifest);
+      await nextFrame();
       if (token!==revision) return;
       loading=false;
       // Empty-stage gestures have no board to frame. Preserve later inspection views.
@@ -142,6 +146,7 @@ export function sceneView(manifest?:Manifest) {
       states();
       redraw();
     } catch (error) {
+      await nextFrame();
       if (token!==revision) return;
       loading=false;
       message.title=message.textContent=(scene?"Stale · ":"3D unavailable · ")+(error instanceof Error?error.message:"Cannot read board")+(scene?" · Showing "+source:"");

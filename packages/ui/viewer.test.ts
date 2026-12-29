@@ -16,7 +16,7 @@ before(() => {
   verifyViewerAssets();
 });
 
-for (const surface of ["illustration", "copper", "scene", "routing", "paired"]) for (const offline of [false,true]) {
+for (const surface of ["illustration", "copper", "scene", "routing", "paired", "scene delivery"]) for (const offline of [false,true]) {
   test("production "+(offline?"offline document":"SPA")+" · "+surface, {timeout:90000}, async () => {
     await verifyRoute(surface,offline);
   });
@@ -29,12 +29,15 @@ async function verifyRoute(surface:string, offline:boolean) {
   const errors: string[] = [];
   console.log(engine.name(), browser.version());
   try {
-    for (const width of [390,...(surface==="routing"?[499,500,501]:[]),819,820,821,822,1440]) {
+    const delivery=surface==="scene delivery";
+    const widths=delivery ? [offline?821:822,390] : [390,...(surface==="routing"?[499,500,501]:[]),819,820,821,822,1440];
+    for (const width of widths) {
       const page = await browser.newPage({viewport:{width,height:900},locale:"en-US",
         colorScheme:"dark",reducedMotion:"reduce",deviceScaleFactor:1,serviceWorkers:"block"});
       page.setDefaultTimeout(4000);
       page.on("pageerror",e => errors.push(e.message));
       page.on("console",m => { if(m.type()==="error") errors.push(m.text()); });
+      if (delivery) await page.addInitScript(controlSceneDelivery);
       if (surface==="paired" && width===390) await page.addInitScript(()=>{
         // Exercise the browser's real observer. Resizing the backing store
         // during delivery can cause WebKit to drop the next notification.
@@ -81,6 +84,12 @@ async function verifyRoute(surface:string, offline:boolean) {
       assert.equal(await loc("nav").evaluate(e=>getComputedStyle(e).gap),"6px");
       assert.equal(await button("Board").evaluate(e=>e.getBoundingClientRect().height),32);
       assert.equal(await loc("#stage").evaluate(e=>e.getBoundingClientRect().left===0),width<=820);
+      if (delivery) {
+        await checkSceneDelivery(page,width,shot);
+        await page.close();
+        assert.deepEqual(errors,[]);
+        continue;
+      }
       if (surface==="paired" || surface==="copper" || surface==="scene" || surface==="routing") {
         await (surface==="paired" ? checkPair : surface==="routing" ? checkRouting : surface==="scene" ? checkScene : checkCopper)(page,shot);
         if (surface==="paired" && width===390) {
@@ -681,6 +690,116 @@ async function checkRouting(page:Page, shot:(name:string)=>Promise<void>) {
   await press("Escape");
   await d.waitFor({state:"detached"});
   assert.ok(await trigger.evaluate(e=>document.activeElement===e));
+}
+
+// Complete the real import during delivery of the existing canvas observer.
+// Only the timing of the final manifest result changes.
+type Delivery="control"|"direct"|"cancel failure"|"cancel success";
+declare global {
+  interface Window {
+    sceneDelivery:{errors:string[]; release?:()=>void; width:number; during?:number; mode:Delivery; pending?:boolean};
+  }
+}
+function controlSceneDelivery() {
+  const state:Window["sceneDelivery"]={errors:[],width:0,mode:"control"};
+  window.sceneDelivery=state;
+  window.addEventListener("error",event=>state.errors.push(event.message));
+  const Native=window.ResizeObserver;
+  window.ResizeObserver=class extends Native {
+    constructor(callback:ResizeObserverCallback) {
+      super((entries,observer)=>{
+        callback(entries,observer);
+        const entry=entries.find(e=>e.target instanceof HTMLCanvasElement && e.contentRect.width===state.width);
+        if (!entry || !state.release) return;
+        state.during=entry.contentRect.height;
+        if (state.mode.startsWith("cancel")) requestAnimationFrame(()=>{
+          state.pending=document.querySelector("#stage [role=status]")!.textContent!.includes("Loading board");
+          document.querySelector<HTMLButtonElement>('[data-command="Board"]')!.click();
+        });
+        const release=state.release;
+        delete state.release;
+        if (state.mode==="control") requestAnimationFrame(release);
+        else release();
+      });
+    }
+  };
+}
+
+async function checkSceneDelivery(page:Page,width:number,shot:(name:string)=>Promise<void>) {
+  const {ticket,circuit,layout}=generatedExample("divider");
+  const matched=width===390;
+  const board=await generateBoard(ticket,matched?circuit:Buffer.from(circuit.toString().replace("10k","33k")),layout);
+  assert.ok(board.ok);
+  await page.locator("#circuit-files").setInputFiles([
+    {name:"divider.json",mimeType:"application/json",buffer:circuit},
+    {name:"divider.kicad_pcb",mimeType:"application/octet-stream",buffer:Buffer.from(board.snapshot.data.pcb.text)},
+  ]);
+  const summary=page.locator("#summary");
+  await summary.waitFor();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true}).first();
+  // Compare the same browser's final layout with an out-of-delivery release.
+  // Then leave 3D before each kind of queued completion can commit.
+  let control:unknown;
+  for (const mode of ["control","direct","cancel failure","cancel success"] as const) {
+    await page.setViewportSize({width:width-1,height:900});
+    if (mode!=="cancel failure")
+      await page.locator("#stage circle").filter({hasText:"R1.2"}).first().click();
+    await page.evaluate(({width,mode})=>{
+      const state=window.sceneDelivery;
+      state.width=width;
+      state.mode=mode;
+      delete state.pending;
+      delete state.during;
+      const original=crypto.subtle.digest;
+      crypto.subtle.digest=async function(algorithm,input) {
+        const result=await original.call(this,algorithm,input);
+        if (new TextDecoder().decode(input).startsWith('[1,[["file:')) {
+          crypto.subtle.digest=original;
+          await new Promise<void>(resolve=>{state.release=resolve;});
+        }
+        return result;
+      };
+    },{width,mode});
+    if (mode==="cancel failure") {
+      // Valid import and manifest, but the scene cannot use a missing outline.
+      const text=readFileSync("packages/scene/fixtures/prism.kicad_pcb","utf8").replace(/^ \(gr_rect .*$/m,"");
+      assert.doesNotMatch(text,/gr_rect/);
+      await page.locator("#stage input").setInputFiles({
+        name:"empty.kicad_pcb",mimeType:"application/octet-stream",buffer:Buffer.from(text),
+      });
+    } else await button("3D").click();
+    await page.waitForFunction(()=>!!window.sceneDelivery.release);
+    const status=await page.locator("#stage [role=status]").elementHandle();
+    await page.setViewportSize({width,height:900});
+    await page.waitForFunction(()=>window.sceneDelivery.during!==undefined);
+    await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    assert.deepEqual(await page.evaluate(()=>window.sceneDelivery.errors),[]);
+    if (mode.startsWith("cancel")) {
+      assert.equal(await page.evaluate(()=>window.sceneDelivery.pending),true);
+      assert.equal(await page.locator("#stage canvas").count(),0);
+      assert.equal(await status.evaluate(s=>s.firstElementChild?.textContent),"3D unavailable");
+      assert.equal(await button("Board").evaluate(b=>b===document.activeElement),true);
+      continue;
+    }
+    const message=await status.innerText();
+    assert.match(message,/divider\.kicad_pcb/);
+    assert.match(message,matched?/R1\.2/:/Cross-probe off/);
+    assert.match(await summary.textContent()??"",matched?/Matched/:/Mismatch .*R1 .*10k .*33k.*Physical probes off/);
+    assert.equal(await page.getByLabel("Highlight PCB net").inputValue(),matched?"/OUT":"");
+    const geometry=await page.locator("#stage canvas").evaluate(c=>{
+      const canvas=c as HTMLCanvasElement;
+      return {width:canvas.clientWidth,height:canvas.clientHeight,backing:[canvas.width,canvas.height],
+        focused:document.activeElement===canvas,during:window.sceneDelivery.during!};
+    });
+    assert.equal(geometry.width,width);
+    assert.ok(geometry.focused && geometry.height>0 && geometry.height<geometry.during);
+    assert.deepEqual(geometry.backing,[width,geometry.height]);
+    await shot("scene-delivery-"+mode);
+    if (mode==="control") {
+      control={geometry,message};
+      await button("Board").click();
+    } else assert.deepEqual({geometry,message},control);
+  }
 }
 
 async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
