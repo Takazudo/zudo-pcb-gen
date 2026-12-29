@@ -6,8 +6,9 @@ import { cliBuild, checkNetlistTool, profileDigest } from "./evidence.ts";
 import { nm } from "../contracts/index.ts";
 import { assemblyFiles, comparePositions, preflight } from "./jlcpcb.ts";
 import { prepare } from "./recipes.ts";
+import { prepareReplay } from "./replay.ts";
 import { readCam } from "./cam.ts";
-import { sha, verify } from "./package.ts";
+import { sha, verify, type Context } from "./package.ts";
 
 test("authorization binds exact fixture bytes and placement, even for the same project name", () => {
   for (const name of ["divider", "parallel"] as const) {
@@ -198,4 +199,29 @@ test("only unambiguous CLI release builds and a single matching Eeschema tool ar
   for (const bad of ["", tool + tool, tool.replace("9", "8"), tool.replace("+1", "+2"),
     tool.replace("+1", ""), tool.replace("Eeschema", "Pcbnew"), tool.replace(")", " extra)")])
     assert.throws(() => check(bad), /tool|producer/);
+});
+
+test("offline replay derives current expectations independently of both supplied records", async () => {
+  for (const name of ["divider", "parallel"] as const) {
+    const replay = await prepareReplay(name, "10.0.9", "10.0.9+1");
+    const mode = name === "divider" ? "economic" : "bare";
+    const other = mode === "economic" ? "bare" : "economic";
+    const current: Context = { mode, route: (await prepare(name)).digest, profile: profileDigest(mode),
+      version: "10.0.9", build: "10.0.9+1" };
+    // Both records agree, even on deliberately stale fields. With the right
+    // context this empty inventory must still fail at the evidence boundary.
+    function attempt(change: Partial<Context>, approved = false) {
+      const context = { ...current, ...change };
+      const bytes = Buffer.from(JSON.stringify({ schema: 2, context, approved, files: [], evidence: {} }));
+      return replay({ ...context, manifest: sha(bytes) }, new Map([["manifest.json", bytes]]));
+    }
+    assert.throws(() => attempt({}), /Missing, stale or failed connectivity/);
+    assert.throws(() => attempt({}, true), /Invalid inspection context/);
+    assert.throws(() => attempt({ route: sha("different") }), /Stale route/);
+    assert.throws(() => attempt({ profile: profileDigest(other) }), /Stale profile/);
+    assert.throws(() => attempt({ mode: other }), /Stale mode/);
+    assert.throws(() => attempt({ version: "10.0.8", build: "10.0.8" }), /Stale version/);
+    assert.throws(() => attempt({ build: "10.0.9+2" }), /Stale build/);
+  }
+  await assert.rejects(prepareReplay("divider", "10.0.8", "10.0.9+1"), /release and build mismatch/);
 });
