@@ -3,7 +3,7 @@ import test from "node:test";
 import { example } from "../board-generator/examples.ts";
 import { updateBoard } from "../board-generator/index.ts";
 import { mmToNm, objectId, projectId, request, sameRevision } from "../contracts/index.ts";
-import { compileProject, ProjectError, readProject, readView, toView, worldPoint, type ViewV1 } from "./index.ts";
+import { compileProject, ProjectError, readProject, readView, toView, worldPoint, type View } from "./index.ts";
 import { divider, twoBoard } from "./examples.ts";
 import { encode } from "./check.ts";
 import { derive } from "./view.ts";
@@ -20,7 +20,7 @@ function edit(recipe = divider) {
   return { manifest, file, save, resources, build, view };
 }
 
-function counts(view: ViewV1) {
+function counts(view: View) {
   const board = view.boards[0]!;
   return Object.fromEntries(board.nets.map(net => [view.nets.find(n => n.id === net.id)!.name, net.groups.length]));
 }
@@ -230,7 +230,7 @@ test("circuit-only and partial model evidence stay distinct", async () => {
 
 test("invalid author resources fail with diagnostics and a source origin", async () => {
   const cases: ((p: ReturnType<typeof edit>) => void)[] = [
-    p => { p.manifest.version = 2; },
+    p => { p.manifest.version = 3; },
     p => { p.manifest.circuits[0].file = "circuits/../divider.json"; },
     p => { p.manifest.circuits.push({ ...p.manifest.circuits[0],id:"duplicate" }); },
     p => { p.resources.delete(assembly); },
@@ -351,7 +351,7 @@ function withoutTap() {
 test("an unassigned divider tap remains on the original three-terminal schematic wire", async () => {
   const before = await edit().view(), after = await withoutTap().view();
   const tap = "pin:stage:tap:point:tip";
-  const wire = (v: ViewV1) => v.sheets[0]!.wires.find(w => w.taps.some(key => key === tap))!;
+  const wire = (v: View) => v.sheets[0]!.wires.find(w => w.taps.some(key => key === tap))!;
   assert.equal(wire(after).taps.length,3);
   assert.deepEqual(wire(after),wire(before));
   assert.equal(after.signals.length,3);
@@ -425,7 +425,7 @@ test("portable geometry rejects coincident same-net vias even with consistent co
 
 test("portable readback checks each assigned component and terminal against its own board", async () => {
   const original = await edit(twoBoard).view();
-  const mutations: ((v: ViewV1) => void)[] = [
+  const mutations: ((v: View) => void)[] = [
     v => { v.inventory.pop(); },
     v => { v.inventory[0]!.value = "33k"; },
     v => { v.inventory[0]!.board = "front"; },

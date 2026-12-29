@@ -2,8 +2,8 @@ import {
   digest, objectId, request, revision, sourceId,
   type Digest, type ObjectId, type Origin, type Request, type Result, type SourceId,
 } from "../contracts/index.ts";
-import { decode, InvalidCircuit, type Circuit, type SymbolDefinition } from "./schema.ts";
-export { circuitSchema, type Circuit, type Component, type SymbolDefinition, type Net, type Footprint } from "./schema.ts";
+import { decode, InvalidCircuit, type CircuitV2, type Circuit, type SymbolDefinition } from "./schema.ts";
+export { circuitSchema, circuitSchemaV2, type CircuitV2, type Circuit, type Component, type SymbolDefinition, type Net, type Footprint } from "./schema.ts";
 
 export type Terminal = Readonly<{
   id: ObjectId;
@@ -13,6 +13,8 @@ export type Terminal = Readonly<{
   net: string;
 }>;
 export type LogicalDesign = Circuit & { readonly connections: readonly Terminal[] };
+
+export type AuthorDesign = LogicalDesign | (CircuitV2 & { readonly connections: readonly Terminal[] });
 
 export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Digest> {
   const result = await crypto.subtle.digest("SHA-256", bytes);
@@ -39,7 +41,7 @@ function numbers(symbol: SymbolDefinition) {
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byId = (a: { id: string }, b: { id: string }) => compare(a.id, b.id);
 
-function normalize(d: Circuit): LogicalDesign {
+function normalize(d: Circuit | CircuitV2): AuthorDesign {
   if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(d.project)) {
     throw new InvalidCircuit("filename", "$.project", "Reserved device name", "Choose a portable project ID for the output filename.");
   }
@@ -88,7 +90,8 @@ function normalize(d: Circuit): LogicalDesign {
 
   const names = new Set<string>();
   const connected = new Map<string, Terminal>();
-  const nets = d.nets.map(({ id, name, terminals }, i) => {
+  const nets = d.nets.map((net, i) => {
+    const { id, name, terminals } = net;
     const path = `$.nets[${i}]`;
     unique(names, name, path + ".name");
     const endpoints = terminals.map(({ component, pin }, j) => {
@@ -103,7 +106,7 @@ function normalize(d: Circuit): LogicalDesign {
       connected.set(key, { id: objectId("pin:" + component + ":" + symbol.id + ":" + pin), component, pin, number, net: id });
       return { component, pin };
     }).sort((a, b) => compare(a.component, b.component) || compare(a.pin, b.pin));
-    return { id, name, terminals: endpoints };
+    return { id, name, terminals: endpoints, ...("status" in net && { status: net.status }) };
   });
   components.forEach((part, i) => {
     const path = `$.components[${i}]`;
@@ -136,9 +139,19 @@ function normalize(d: Circuit): LogicalDesign {
   };
 }
 
-export async function readCircuit(
+export function readCircuit(
   ticket: Request, bytes: Uint8Array, resource: SourceId = sourceId("circuit.json"),
 ): Promise<Result<LogicalDesign>> {
+  return read(ticket, bytes, resource, false);
+}
+
+export function readProjectCircuit(ticket: Request, bytes: Uint8Array, resource: SourceId): Promise<Result<AuthorDesign>> {
+  return read(ticket, bytes, resource, true);
+}
+
+function read(ticket: Request, bytes: Uint8Array, resource: SourceId, allowV2: false): Promise<Result<LogicalDesign>>;
+function read(ticket: Request, bytes: Uint8Array, resource: SourceId, allowV2: true): Promise<Result<AuthorDesign>>;
+async function read(ticket: Request, bytes: Uint8Array, resource: SourceId, allowV2: boolean): Promise<Result<AuthorDesign>> {
   const current = request(ticket.project, ticket.epoch, ticket.sequence);
   let origin: Origin | undefined;
   try {
@@ -146,7 +159,7 @@ export async function readCircuit(
     // Own the bytes before the first await, even for Node Buffer subarrays.
     const copy = new Uint8Array(bytes);
     const hash = await sha256(copy);
-    const data = decode(copy);
+    const data = decode(copy, allowV2);
     origin = { hash, source: sourceId(resource), format: "circuit-json", formatVersion: data.version };
     if (current.project !== data.project) throw new InvalidCircuit("project", "$.project",
       "Wrong project for this request", "Open the intended project or correct the project ID.");

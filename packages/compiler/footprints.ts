@@ -36,10 +36,8 @@ function moduleText(name: string, artwork: string) {
 `;
 }
 
-export function footprintFiles(circuit: LogicalDesign, origin: Origin) {
+export function checkFootprints(circuit: Pick<LogicalDesign, "footprints" | "components" | "symbols">, origin: Origin) {
   const diagnostics: Diagnostic[] = [];
-  const libraries = new Map<string, string>();
-  const modules: { name: string; text: string }[] = [];
   for (const fp of circuit.footprints) {
     const member = catalog.get(fp.libraryId);
     const object = objectId("footprint:" + fp.id);
@@ -56,12 +54,8 @@ export function footprintFiles(circuit: LogicalDesign, origin: Origin) {
       return { ok: false as const, error };
     }
 
-    const [library, name] = fp.libraryId.split(":") as [string, string];
-    if (member.artwork) {
-      libraries.set(library, "${KIPRJMOD}/" + library + ".pretty");
-      modules.push({ name: library + ".pretty/" + name + ".kicad_mod", text: moduleText(name, member.artwork) });
-    } else {
-      libraries.set(library, "${KICAD10_FOOTPRINT_DIR}/" + library + ".pretty");
+    if (!member.artwork) {
+      const [library, name] = fp.libraryId.split(":");
       diagnostics.push({
         code: "compiler.external-footprint", severity: "warning", origin, object,
         message: `External footprint ${fp.libraryId} is neither bundled nor verified.`,
@@ -69,8 +63,26 @@ export function footprintFiles(circuit: LogicalDesign, origin: Origin) {
       });
     }
   }
+  return { ok: true as const, diagnostics };
+}
+
+export function footprintFiles(circuit: LogicalDesign, origin: Origin) {
+  const result = checkFootprints(circuit, origin);
+  if (!result.ok) return result;
+  const libraries = new Map<string, string>();
+  const modules: { name: string; text: string }[] = [];
+  for (const fp of circuit.footprints) {
+    const member = catalog.get(fp.libraryId)!;
+    const [library, name] = fp.libraryId.split(":") as [string, string];
+    if (member.artwork) {
+      libraries.set(library, "${KIPRJMOD}/" + library + ".pretty");
+      modules.push({ name: library + ".pretty/" + name + ".kicad_mod", text: moduleText(name, member.artwork) });
+    } else {
+      libraries.set(library, "${KICAD10_FOOTPRINT_DIR}/" + library + ".pretty");
+    }
+  }
   const entries = Array.from(libraries, ([library, uri]) =>
     `(lib (name "${library}") (type "KiCad") (uri "${uri}") (options "") (descr ""))`);
   const table = `(fp_lib_table (version 7)\n  ${entries.join("\n  ")})\n`;
-  return { ok: true as const, diagnostics, table, modules };
+  return { ...result, table, modules };
 }

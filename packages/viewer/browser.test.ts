@@ -10,13 +10,13 @@ import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { example } from "../../apps/viewer/src/demo.ts";
 import { divider, twoBoard } from "../project/examples.ts";
-import { compileProject, readProject, toView, type ViewV1 } from "../project/index.ts";
+import { compileProject, readProject, toView, type View as ProjectView } from "../project/index.ts";
 import { encode } from "../project/check.ts";
 import type { mount } from "./mount.ts";
 
 type Handle=ReturnType<typeof mount>;
 declare global {
-  interface Window { mount:typeof mount; a:Handle; b:Handle; notify:(r:ViewV1["revision"])=>void; }
+  interface Window { mount:typeof mount; a:Handle; b:Handle; notify:(r:ProjectView["revision"])=>void; }
 }
 const upper="pad:front:stage:upper:chip:2", tap="pad:front:stage:tap:probe:1";
 async function sample(change:string) {
@@ -77,7 +77,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "203777a8e28ca826741a95b1fcd3ddb8c974861e4917e4788cdc73b50adb35d9");
+    "5472444670d9f02cc69429f19779c6d65ec6f9b001d53ef16e22c5a3f392aa94");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -468,7 +468,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   assert.deepEqual(errors,[]);
 });
 
-async function races(page:Page,data:ViewV1) {
+async function races(page:Page,data:ProjectView) {
   const result=await page.evaluate(async data=>{
     const original=window.fetch;
     let aborted=0, unsubscribed=0;

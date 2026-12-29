@@ -1,11 +1,11 @@
-import type { ViewV1 } from "../project/view.ts";
+import type { View as ProjectView } from "../project/view.ts";
 import { depthBuffer, frame, placement, projection } from "../scene/assembly.ts";
 import type { XYZ } from "../scene/index.ts";
 import { aperture, paintLayer, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { Board, Probe } from "./probe.ts";
 import { localScene, markers } from "./render.ts";
 
-function design(data:ViewV1,board:Board) {
+function design(data:ProjectView,board:Board) {
   const surface=localScene(data,board);
   const outline=new Path2D();
   for (const [x,y] of surface.outline) outline.lineTo(x,y);
@@ -31,7 +31,7 @@ function design(data:ViewV1,board:Board) {
   return {surface,stock,board,outline,contacts};
 }
 
-export function assembly(data:ViewV1) {
+export function assembly(data:ProjectView) {
   const designs=new Map<string,ReturnType<typeof design>>();
   const notes:string[]=[];
   const placed=(data.assembly?.instances ?? []).flatMap(({id,design:key,transform})=>{

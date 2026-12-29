@@ -1,5 +1,5 @@
 import { sameRevision } from "../contracts/index.ts";
-import type { ViewV1 } from "../project/view.ts";
+import type { View as ProjectView } from "../project/view.ts";
 import { home, observeSize, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { PageCursor } from "../../apps/viewer/src/features/schematic/index.ts";
 import { connectors, path, probe, sameAssignment, scopes, type Board, type Probe } from "./probe.ts";
@@ -67,7 +67,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   footer.append(statusLine,retry,node("small","Read only"));
   host.append(header,nav,workspace,footer,menu);
 
-  let data:ViewV1, location:Location, board:Board|undefined, selected:Probe;
+  let data:ProjectView, location:Location, board:Board|undefined, selected:Probe;
   let history:Location[]=[];
   let cursor:PageCursor={}, start="", notice="", stale="";
   let camera=home(), repaint=()=>{};
@@ -226,7 +226,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       const matches=pins.filter(p=>p.label.toLowerCase().includes(query));
       const duplicate=data.nets.some(other=>other!==net && other.board===net.board && other.name===net.name);
       const label=(net.board && !board ? net.board+" · " : "")+net.name+
-        (duplicate ? " · "+net.sources.join(", ") : "");
+        (duplicate ? " · "+net.sources.join(", ") : "")+(net.status ? " · Unresolved" : "");
       if (query && matches.length) for (const p of matches) entries.push(choice(p.id,p.label+" · "+label));
       if (label.toLowerCase().includes(query) || net.id.includes(query)) {
         const b=choice(net.id,label);
@@ -258,6 +258,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     }
     if (net) {
       details.append(node("h3",net.name),node("small",net.id));
+      if (net.status) details.append(node("p","Unresolved · One known pin · No PCB target"));
       if (item) details.append(node("p",item.kind+" · "+item.id));
       for (const p of data.parts) for (const t of p.pins)
         if (t.net===net.id && p!==part) details.append(choice(t.id,p.ref+"."+t.number));
@@ -315,7 +316,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
         const label=[d.category,d.code.split(".").at(-1),d.object].join(" · ");
         const target=probe(data,d.object);
         if (target.valid) {
-          const view=target.net?"copper":"schematic";
+          const view=target.net && !target.net.status?"copper":"schematic";
           panel.append(choice(d.object,label,allowed.includes(view)?view:location.view));
         } else if (design(d.object)) {
           const view=d.category==="models"?"3d":"pcb";
@@ -583,7 +584,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     e.preventDefault();
   };
 
-  function update(next:ViewV1) {
+  function update(next:ProjectView) {
     const first=!data, comparable=!first && data.revision.project===next.revision.project;
     const previous=data;
     const priorScopes=comparable ? scopes(data) : [];

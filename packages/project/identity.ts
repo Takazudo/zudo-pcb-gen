@@ -6,7 +6,7 @@ import type { Net, Part } from "./compose.ts";
 
 // Display refs and board assignments are per occurrence. All other
 // definition facts have to agree everywhere a block is instantiated.
-export function definitions(parts: Part[]) {
+export function definitions(parts: Part[], nets: Net[]) {
   const symbols = new Map<string, { id: ObjectId; kind: Part["kind"]; pins: { id: string; number: string }[] }>();
   const blocks = new Map<string, Part[]>();
   const data = new Map<string,string>();
@@ -38,6 +38,14 @@ export function definitions(parts: Part[]) {
     agree("members:" + group[0]!.circuit, group.map(p => p.id.split(":")[1]).sort());
   }
   check(blocks.size <= 32, "Too many blocks");
+  // A joined net displays only its first source's authored name. Other
+  // aliases keep their own identities and board-local labels are separate.
+  for (const net of nets) {
+    const [block, local] = net.sources[0]!.split(":") as [string, string];
+    const circuit = blocks.get(block)![0]!.circuit;
+    agree("net:" + circuit + ":" + local, net.name);
+    agree("net-name:" + circuit + ":" + net.name, local);
+  }
   return [...symbols.values()].sort(byId);
 }
 

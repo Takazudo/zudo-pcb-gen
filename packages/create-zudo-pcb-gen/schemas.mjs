@@ -19,7 +19,7 @@ const map = additionalProperties => ({ type: "object", propertyNames: id, additi
 
 export const schemas = {
   zpg: schema(record({
-    version, product: id, circuits: list(files, 32, 1), boards: list(files, 16),
+    version: { enum: [1, 2] }, product: id, circuits: list(files, 32, 1), boards: list(files, 16),
     blocks: list(record({ id: scope, circuit: id }, {
       board: scope, refs: map(string), assignments: map({ anyOf: [scope, { type: "null" }] }),
       ports: list(record({ id, component: id, pin: id, net: id }), 32),
