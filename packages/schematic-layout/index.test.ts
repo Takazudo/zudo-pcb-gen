@@ -123,3 +123,41 @@ test("a large symbol retains its pin identities when split, including isolated l
   assert.equal(isolated.length,1);
   assert.deepEqual(isolated[0]!.parts[0]!.pins,pins.slice(16));
 });
+
+test("interleaved islands with identical bus labels stay separate across reflow", async () => {
+  const {sheet} = await sequencer();
+  // Two independent headers per channel. Only IDs distinguish the two sets
+  // of CLOCK, GND and STEP signals. Deliberately interleave source symbols.
+  const copy = (id:string) => objectId("copy-"+id);
+  const second = sheet.parts.map(p=>({
+    ...p,id:copy(p.id),ref:p.ref+"B",
+    pins:p.pins.map(pin=>({...pin,id:copy(pin.id),net:copy(pin.net)})),
+  }));
+  const mixed = {
+    parts:sheet.parts.flatMap((p,i)=>[p,second[i]!]),
+    nets:[...sheet.nets,...sheet.nets.map(n=>({...n,id:copy(n.id)}))],
+  };
+  const before = structuredClone(mixed);
+  for (const parts of [mixed.parts,mixed.parts.toReversed()]) {
+    const input = {...mixed,parts};
+    const groups = [["J5","J6"],["J5B","J6B"]];
+    const plan = layout(input);
+    const refs = plan.placements.map(p=>p.part.ref);
+    assert.deepEqual([refs.slice(0,2).sort(),refs.slice(2).sort()].sort(),groups);
+    const pages = circuitPages(input);
+    assert.deepEqual(pages.map(p=>p.parts.map(s=>s.ref).sort()).sort(),groups);
+    for (const page of pages) {
+      assert.equal(layout(page).buses.length,1);
+      const suffix = page.parts[0]!.ref.endsWith("B") ? "B" : "";
+      assert.deepEqual(connections(page),[
+        "CLOCK J5@.3 J6@.1","GND J5@.4 J6@.4","STEP[0] J5@.1 J6@.2","STEP[1] J5@.2 J6@.3",
+      ].map(row=>row.replaceAll("@",suffix)));
+    }
+    for (const net of input.nets) {
+      const solo = circuitPages(input,net.id);
+      assert.equal(solo.length,1);
+      assert.deepEqual(solo[0]!.parts.map(p=>p.ref).sort(),groups[net.id.startsWith("copy-")?1:0]);
+    }
+  }
+  assert.deepEqual(mixed,before);
+});
