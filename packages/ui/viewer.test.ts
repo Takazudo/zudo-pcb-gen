@@ -971,11 +971,18 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
   const board=Buffer.from(project.original("sequencer.kicad_pcb")).toString()
     .replace('(property "Reference" "J5")','$& (property "Value" "Clock output")')
     .replace('(property "Reference" "J6")','$& (property "Value" "Expander")');
-  await l("#circuit-files").setInputFiles([".kicad_sch",".kicad_pcb",".net"].map(ext=>({
+  const group=[".kicad_sch",".kicad_pcb",".net"].map(ext=>({
     name:"sequencer"+ext,mimeType:"application/octet-stream",
     buffer:Buffer.from(ext===".net"?exported.replaceAll("(sheetpath",'(footprint "Lab:Header") (sheetpath'):
       ext===".kicad_pcb"?board:project.original("sequencer"+ext)),
-  })));
+  }));
+  await l("#circuit-files").setInputFiles(group.slice(0,2));
+  const missing=stage.locator("p").filter({hasText:"Missing sequencer.net."});
+  await missing.waitFor();
+  assert.match(await missing.innerText(),/KiCad vE S-expression netlist.*same revision.*pin connections/);
+  assert.ok(await summary.isHidden());
+  assert.equal(await stage.locator("svg").count(),0);
+  await l("#circuit-files").setInputFiles(group);
   await summary.filter({hasText:"Matched"}).waitFor();
   await click("Schematic");
   await stage.locator('[aria-label="GND"] [data-contact] circle').last().click();
