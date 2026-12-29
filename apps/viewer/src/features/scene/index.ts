@@ -1,5 +1,5 @@
 import { readScene, type Manifest, type Scene } from "../../../../../packages/scene/index.ts";
-import { home, paint, type Marker } from "./render.ts";
+import { home, observeSize, paint, type Marker } from "./render.ts";
 
 type ProjectScene = {
   pcb:Blob; filename:string;
@@ -49,7 +49,7 @@ export function sceneView(manifest?:Manifest) {
     probe.textContent=selection?.net && !sameNet ? "" : selection?.description??"";
     if (scene && context) paint(context,scene,camera,parts,mask,selected,sameNet ? selection?.markers : []);
   };
-  const observer=new ResizeObserver(redraw);
+  const observer=observeSize(redraw);
   function button(label:string,action:()=>void) {
     const element=document.createElement("button");
     element.textContent=label;

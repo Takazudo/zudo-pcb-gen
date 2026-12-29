@@ -1,6 +1,6 @@
 import { sameRevision } from "../contracts/index.ts";
 import type { ViewV1 } from "../project/view.ts";
-import { home, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
+import { home, observeSize, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { PageCursor } from "../../apps/viewer/src/features/schematic/index.ts";
 import { connectors, path, probe, scopes, type Board, type Probe } from "./probe.ts";
 import { guides, pcb, scene, schematic } from "./render.ts";
@@ -74,7 +74,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   const cameras=new Map<string,Camera>(), layers=new Map<string,Set<string>>();
   // A queued first observation or a resize must not dismiss a newly
   // opened menu. Keep its position and focus anchored to this mount.
-  const resize=new ResizeObserver(()=>{if (!menu.hidden) placeMenu();repaint();});
+  const resize=observeSize(()=>{if (!menu.hidden) placeMenu();repaint();});
   resize.observe(host);
   resize.observe(stage);
   function status(message:string,canRetry=false) {

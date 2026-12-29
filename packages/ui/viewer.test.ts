@@ -35,6 +35,24 @@ async function verifyRoute(surface:string, offline:boolean) {
       page.setDefaultTimeout(4000);
       page.on("pageerror",e => errors.push(e.message));
       page.on("console",m => { if(m.type()==="error") errors.push(m.text()); });
+      if (surface==="paired" && width===390) await page.addInitScript(()=>{
+        // Exercise the browser's real observer. Resizing the backing store
+        // during delivery can cause WebKit to drop the next notification.
+        const Native=window.ResizeObserver;
+        window.ResizeObserver=class extends Native {
+          constructor(callback:ResizeObserverCallback) {
+            super((entries,observer)=>{
+              const changes=new MutationObserver(()=>{});
+              for (const {target} of entries) if (target instanceof HTMLCanvasElement)
+                changes.observe(target,{attributeFilter:["width","height"]});
+              callback(entries,observer);
+              const count=changes.takeRecords().length;
+              changes.disconnect();
+              if (count) throw Error("Canvas resized during observation");
+            });
+          }
+        };
+      });
       const entry = offline ? "offline.html" : "index.html";
       const routePath = offline ? "/offline.html" : "/";
       const origin = "http://localhost";
@@ -724,6 +742,13 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
   assert.equal(await highlight.inputValue(),"/OUT");
   assert.match(await stage.innerText(),/R1\.2/);
   assert.ok(await l("canvas").evaluate(e=>e===document.activeElement));
+  if (page.viewportSize()!.width===390) for (const height of [825,900]) {
+    await page.setViewportSize({width:390,height});
+    await page.waitForFunction(()=>{
+      const canvas=document.querySelector("canvas")!;
+      return canvas.height===canvas.clientHeight && canvas.width===canvas.clientWidth && canvas.height>0;
+    });
+  }
   await shot("paired-scene");
   await highlight.selectOption("/GND");
   await click("Board");

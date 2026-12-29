@@ -1,5 +1,25 @@
 import type { Scene, XYZ } from "../../../../../packages/scene/index.ts";
 
+// Canvas dimensions and adjacent status text can affect the observed
+// layout. Coalesce changes and paint after resize delivery has finished.
+export function observeSize(redraw:()=>void) {
+  let frame:number|undefined;
+  const observer=new ResizeObserver(()=>{
+    frame ??= requestAnimationFrame(()=>{
+      frame=undefined;
+      redraw();
+    });
+  });
+  return {
+    observe:(target:Element)=>observer.observe(target),
+    disconnect() {
+      observer.disconnect();
+      if (frame!==undefined) cancelAnimationFrame(frame);
+      frame=undefined;
+    },
+  };
+}
+
 export const home = () => ({yaw:-9, tilt:28, zoom:1, x:0, y:0});
 export type Camera = ReturnType<typeof home>;
 type Shape = [number,number,number,number,number];
