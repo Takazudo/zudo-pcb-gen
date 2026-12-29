@@ -152,5 +152,5 @@ packaged native focus and actual watcher events require separate verification.
   guided the 32px control, Wind control-gap 6px, 12px inset, hover media query
   and distinct focus ring. zudo-test-wisdom b43d20f levels, tiers, integrity,
   browser, visual and Tauri articles informed pure race tests plus real
-  build, CSS, viewport and keyboard tests. ZFB 10.2.0 uses clientScript and
+  build, CSS, viewport and keyboard tests. ZFB 10.2.1 uses clientScript and
   mountClient per zudo-front-builder ad094dd client-scripts/client-rendering.
