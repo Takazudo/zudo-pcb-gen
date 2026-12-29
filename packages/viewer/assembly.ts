@@ -160,7 +160,10 @@ export function drawAssembly(ctx:CanvasRenderingContext2D,visible:Occurrence[],c
   ctx.putImageData(output,0,0);
   return (clientX:number,clientY:number)=>{
     const rect=canvas.getBoundingClientRect();
-    const x=(clientX-rect.left)*width/rect.width, y=(clientY-rect.top)*height/rect.height;
+    // MouseEvent reports integral CSS pixels. Sample their centres before
+    // scaling into a backing store rounded to whole device pixels.
+    const x=(clientX+.5-rect.left)*width/rect.width;
+    const y=(clientY+.5-rect.top)*height/rect.height;
     const hit=buffer.pick(x,y);
     if (hit) return {scope:hit.scope,id:hit.object(Math.floor(x)+.5,Math.floor(y)+.5)};
   };

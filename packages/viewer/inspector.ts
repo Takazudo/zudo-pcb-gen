@@ -81,7 +81,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   function overview() {
     isolated=false;
     const copies=stack!.placed.filter(o=>o.local.board===board);
-    const scope=copies.find(o=>o.scope===location.scope)?.scope ?? (copies.length===1 ? copies[0]!.scope : "");
+    const scope=copies.find(o=>o.scope===location.scope)?.scope ??
+      (location.scope.startsWith("board:") && copies.length===1 ? copies[0]!.scope : "");
     if (scope) concealed.delete(scope);
     navigate({scope,id:scope ? location.id : "",local:false});
   }

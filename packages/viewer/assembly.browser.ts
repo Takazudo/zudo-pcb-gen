@@ -111,5 +111,28 @@ export async function assemblyBrowser(page:Page,url:string,shot:(page:Page,label
   await page.evaluate(data=>window.a.update(data),data);
   await check("panel","front:upper");
   assert.doesNotMatch(await host.innerText(),/Stale snapshot/);
+  // Fractional embed layout. On WebKit an integer click at CSS row 77
+  // used to scale down into backing row 76, just outside the painted part.
+  await button("Front").click();
+  await host.locator(".zpg-stage").press("Escape");
+  await canvas.evaluate(el=>{
+    el.style.width="342px";
+    el.style.height="187.4375px";
+    el.style.justifySelf="start";
+    el.style.alignSelf="start";
+    el.parentElement!.style.height="187.4375px";
+    el.parentElement!.style.flex="none";
+  });
+  await settle();
+  await page.waitForFunction(()=>document.querySelector("canvas")?.width===342);
+  const pixel=await canvas.evaluate(el=>{
+    const c=el as HTMLCanvasElement;
+    const rect=c.getBoundingClientRect();
+    const pixel=[...c.getContext("2d")!.getImageData(189,77,1,1).data];
+    el.dispatchEvent(new MouseEvent("click",{bubbles:true,clientX:rect.x+189,clientY:rect.y+77}));
+    return pixel;
+  });
+  assert.deepEqual(pixel,[245,191,109,255]);
+  await check("panel","front:upper");
   await page.evaluate(()=>window.a.dispose());
 }
