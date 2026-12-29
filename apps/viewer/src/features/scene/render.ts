@@ -15,7 +15,11 @@ function aperture([x,y,w,h,angle]:Shape,shape="oval") {
 }
 
 export type Marker = {centre:{x:number;y:number};layers:readonly string[]};
-export function paint(ctx:CanvasRenderingContext2D, scene:Scene, camera:Camera, parts:boolean, mask:boolean, net?:string, markers:readonly Marker[]=[]) {
+type XY = {x:number;y:number};
+export type Surface = Pick<Scene,"bounds"|"thickness"|"models"|"outline"|"zones"|"pads"|"silk"|"holes"> & {
+  traces:readonly {layer:string;net:string;start:XY;end:XY;mid:XY|null;width:number}[]
+};
+export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera, parts:boolean, mask:boolean, net?:string, markers:readonly Marker[]=[]) {
   const {canvas} = ctx;
   const ratio = Math.min(devicePixelRatio,2);
   const width = canvas.clientWidth, height = canvas.clientHeight;
