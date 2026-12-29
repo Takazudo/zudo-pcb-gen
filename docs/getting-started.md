@@ -1,0 +1,111 @@
+# Create a local ZPG project
+
+Use Node 24.22.3 and npm 11. The three packages are private local tarballs.
+The future command `npm create @takazudo/zudo-pcb-gen@latest demo` is
+pending a public release. Use this local workflow today.
+
+## Prepare the packages
+
+In the repository root run the following. The second command prints a new
+scratch directory containing the CLI, initializer and viewer archives.
+
+```sh
+npm ci --ignore-scripts
+packages="$(node tools/pack-project.mjs)"
+echo "$packages"
+```
+
+Keep those three archives together. You can move them to a computer without
+this checkout and set `packages` to the absolute path of that directory.
+For a durable project keep the archives at a stable location before creating
+the project. Relative paths to them become part of its dependency lock.
+
+## Start outside the checkout
+
+```sh
+mkdir "$packages/consumer"
+cd "$packages/consumer"
+printf '%s\n' '{"private":true}' > package.json
+npm install --offline --ignore-scripts "$packages/takazudo-create-zudo-pcb-gen-0.0.0.tgz"
+node_modules/.bin/create-zudo-pcb-gen demo --packages "$packages"
+cd demo
+npm install --offline --ignore-scripts
+npm run validate
+npm run dev
+```
+
+The initializer requires a new target under an existing real directory.
+For two boards, run the same initializer from the consumer directory with
+`stack --packages "$packages" --two-board` instead of the demo arguments.
+Keep package-lock.json and subsequently run `npm ci --offline --ignore-scripts`.
+No npm service, compiler checkout or KiCad installation is needed to use the
+archives. Rebuild the archives and update the lock together when upgrading.
+
+Open the printed loopback URL. Use `npm run dev -- --port 0` for a free port.
+The server exposes only the viewer, its stylesheet and module, a current
+ViewV1 at `/view.json`, and revision events at `/events`. Keep it local.
+There is no file browser or write endpoint. The host reads zpg.json and
+its declared regular resources only, up to 256 KiB each. Links are refused.
+Restart dev if you replace the project root itself.
+
+## Make two edits
+
+1. Select the right pad of R1. In circuits/divider.json set the value of
+   `upper` from `10k` to `33k`. Confirm the new value in the inspector.
+   Keep the ID. The middle net's ID is `middle` and its label is OUT.
+2. In boards/front/board.json find the placement for `upper`. Change its
+   `at` from `["117","71"]` to `["117","74"]`. Leave all tracks and vias
+   unchanged. Open Copper and choose IN, OUT and GND in turn. Their pad
+   group counts change from 1/1/1 to 2/2/1. Restore Y to "71" to reconnect.
+
+Save resources first and the manifest last for batches. A valid intermediate
+edit can appear. A bad save marks the open viewer stale until a valid revision
+arrives. A different product ID starts a fresh view, even if IDs overlap.
+The [project format](project-format.md) describes optional schematic pages,
+unassigned parts and assembly. See the generated README and schemas directory
+for editor hints. Validate cross-file references with the CLI.
+
+## Check and build
+
+```sh
+npm run --silent validate -- --json
+npm run validate -- --strict
+npm run build
+python3 -m http.server 3000 --bind 127.0.0.1 --directory dist
+```
+
+Validation exits 1 on unreadable or invalid data. Valid work in progress
+remains inspectable and buildable. Strict mode exits 2 for disconnected
+copper, missing assignments or incomplete assembly. Optional model warnings
+and native checks marked `not-run` are separate. A correspondence match
+does not prove continuity or clearance.
+
+Inspect the site at `http://127.0.0.1:3000/` after stopping dev. Copy the
+whole dist directory for a static HTTP site under any path. Its assets.json
+records the revision, byte counts and SHA-256 hashes. Keep the notice.
+The stand-alone offline.html contains the same validated data, styles and
+module. Test opening a local file separately on the intended browser because
+file-scheme policies vary. The public view includes display labels, values,
+geometry, illustrative proxies and diagnostic summaries. Review these
+before sharing. No author files, native reports or server are needed.
+
+A failed build leaves the previous site at its old revision. Only a complete,
+unmodified CLI output may be replaced. Move unrelated or manually changed
+output aside first. Serialize builds in a project. A forced process kill
+during a swap may leave a .zpg-build-* recovery directory. Inspect its
+prior and next directories before choosing which copy to keep.
+
+## Repeat the package checks
+
+From the checkout, set CHROME_BIN to the actual executable. The root
+`npm run verify` includes a bounded consumer smoke and keeps the original
+nonvisual Foundation build. Run these for the larger external consumer suite.
+
+```sh
+CHROME_BIN="$(command -v chromium)" VIEWER_SHOTS=1 node tools/verify-project.mjs
+VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node tools/verify-project.mjs
+```
+
+The WebKit command requires the matching Playwright browser and libraries.
+The verifier reports file-scheme results separately. On a host where
+navigation to files is prohibited, set ZPG_NO_FILE=1 to mark it NOT RUN.
