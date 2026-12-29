@@ -102,6 +102,14 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
         render();
       },shown);
       b.dataset.occurrence=scope;
+      // Tab can leave a partly visible label clipped. Scroll only this
+      // Inspector and leave pointer targets in place during activation.
+      b.onfocus=()=>{
+        if (!b.matches(":focus-visible")) return;
+        const box=b.getBoundingClientRect(), frame=details.getBoundingClientRect();
+        if (box.left<frame.left || box.right>frame.right)
+          details.scrollLeft+=box.left-frame.left+(box.width-frame.width)/2;
+      };
       details.append(b);
     }
     details.append(node("p",[...notes,"Rectangles only · Nominal thickness required · Illustrative"].join(" · ")));

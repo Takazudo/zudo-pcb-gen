@@ -139,7 +139,7 @@ export async function assemblyBrowser(page:Page,url:string,shot:(page:Page,label
 
 export async function occurrenceFocus(page:Page,base:string,data:Awaited<ReturnType<typeof stackSample>>) {
   await page.setViewportSize({width:390,height:900});
-  for (const route of ["/","/nested/index.html","/offline.html","/embed"]) {
+  for (const route of ["/","/nested/index.html","/offline.html","/embed"]) for (const panel of [false,true]) {
     await page.goto(base+route);
     if (route==="/embed") {
       await page.waitForFunction(()=>!!window.mount);
@@ -147,16 +147,24 @@ export async function occurrenceFocus(page:Page,base:string,data:Awaited<ReturnT
         window.a=window.mount(document.getElementById("a")!,{data,height:850});
       },data);
     }
+    if (panel) await page.getByLabel("Board",{exact:true}).selectOption("instance:panel");
     await page.getByRole("button",{name:"3D",exact:true}).click();
-    await page.locator(".zpg-stage").focus();
+    if (panel) {
+      await page.locator("canvas").click({position:{x:8,y:8}});
+      assert.equal(await page.locator(".zpg-viewer").getAttribute("data-scope"),"instance:panel");
+    } else await page.locator(".zpg-stage").focus();
     for (let i=0;i<3;i++) await page.keyboard.press("Tab");
-    // Measure before any locator action can scroll a clipped replacement into view.
+    // Measure before any locator action can scroll a clipped button into view.
     async function position(name:string,keyboard:boolean) {
       const box=await page.locator('[data-occurrence="instance:panel"]').evaluate(async b=>{
         await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
         const r=b.getBoundingClientRect(), parent=b.parentElement!.getBoundingClientRect();
+        const label=document.createRange();
+        label.selectNodeContents(b);
+        const text=label.getBoundingClientRect();
         return {text:b.textContent,focused:b===document.activeElement,outline:getComputedStyle(b).outlineWidth,
-          x:r.x,y:r.y,width:r.width,height:r.height,visible:r.left>=Math.max(0,parent.left) &&
+          x:r.x,y:r.y,width:r.width,height:r.height,visible:text.left>=r.left && text.right<=r.right &&
+          r.left>=Math.max(0,parent.left) &&
           r.right<=Math.min(innerWidth,parent.right) && r.top>=Math.max(0,parent.top) &&
           r.bottom<=Math.min(innerHeight,parent.bottom)};
       });
