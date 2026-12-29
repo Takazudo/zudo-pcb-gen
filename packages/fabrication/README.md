@@ -111,3 +111,30 @@ defeats drift detection.
 An altered artifact, stale context, failed check or missing evidence blocks
 verification. Hashes cannot authenticate a replaced receipt. Success means
 the synthetic inspection completed. Manufacturing approval stays blocked.
+
+## Offline replay of detached receipts
+
+Keep the exact three stdout lines from a completed synthetic inspection
+in a trusted log outside the replaceable run directory. Obtain the release
+and full producer build from an independent record of the authorized
+environment. Never extract either argument from the package or the log.
+Run this read-only check against a stable local copy of the two packages.
+
+```sh
+node packages/fabrication/verify-replay.ts "$run" "$trusted_stdout" "$release" "$full_build"
+```
+
+The [replay helper](replay.ts) regenerates the two reviewed routes in
+memory and derives the effective profiles from current code. Divider uses
+economic assembly and parallel uses bare PCB. The verifier checks the
+detached receipts and complete artifacts including CAM and assembly
+readback. It then removes and corrupts each file independently in memory.
+Expect 22 and 18 artifacts plus a manifest each, 46 and 38 rejected changes,
+`inspectionComplete: true` and `approved: false` for both. Any failure exits
+nonzero. No KiCad process runs and no files are written.
+
+This is a separate check from the writer's same-run consistency checks.
+It cannot authenticate the host, trusted log or independent build record.
+It does not establish a fresh native result. Foundation exercises stale
+context and missing evidence with synthetic data. Complete replay requires
+separately retained outputs, which stay out of the repository.

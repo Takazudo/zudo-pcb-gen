@@ -115,3 +115,49 @@ test("gesture undo, redo, superseding a preview and cancellation cannot change t
   await assert.rejects(pending, /abort/i);
   await assert.rejects(gesture.preview("TP3.1"), /ended/);
 });
+
+test("rotated RC terminals route on their transformed centres without changing accepted bytes", async () => {
+  const { ticket, previous } = await setup("parallel", l => ({ ...l, segments: [], placements: [
+    { component: "bleed", at: ["75", "86"], clockwise: 90 },
+    { component: "shunt", at: ["87", "86"], clockwise: 270 },
+  ] }));
+  const bytes = Buffer.from(previous.pcb);
+  const result = await route(ticket, previous);
+  assert.deepEqual(result.candidate.layout.segments.map(s => [s.net, s.start, s.end]).sort(), [
+    ["high", ["75", "87"], ["87", "87"]],
+    ["low", ["75", "85"], ["87", "85"]],
+  ]);
+  assert.deepEqual(result.incomplete, []);
+  assert.equal(result.approved, false);
+  assert.deepEqual(previous.pcb, bytes);
+});
+
+test("a moved third terminal joins the correct existing group and replay adds no copper", async () => {
+  const { ticket, previous } = await setup("divider", l => ({
+    ...l, placements: l.placements.map(p => p.component === "tap" ? { ...p, at: ["123", "88"] } : p),
+    segments: l.segments.filter(s => s.id === "east" || s.id === "west"), vias: [],
+  }));
+  const first = await route(ticket, previous);
+  assert.deepEqual(first.incomplete, []);
+  const { layout, pcb, receipt } = first.candidate;
+  const middle = layout.segments.filter(s => s.net === "middle");
+  assert(middle.some(s => s.end[0] === "123" && s.end[1] === "88"));
+  for (const segment of previous.layout.segments) assert(middle.some(s => s.id === segment.id));
+  const accepted = { circuit: previous.circuit, layout, receipt, pcb: Buffer.from(pcb.text) };
+  const again = await route(request(ticket.project, 1, 2), accepted);
+  assert.equal(again.candidate.pcb.text, pcb.text);
+  assert.deepEqual(again.provenance.added, []);
+  assert.equal(again.attempts, 0);
+  assert.equal(again.approved, false);
+});
+
+test("an obstructed search cannot change the fixed board or silently switch layers", async () => {
+  const { ticket, previous } = await setup("parallel", l => ({ ...l, segments: [
+    { id: "barrier", start: ["71", "90"], end: ["91", "90"], layer: "F.Cu", width: "0.3", net: "high" },
+  ] }));
+  const before = structuredClone(previous);
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(route(ticket, previous), /No clear path for R8[.]1 to C4[.]2 blocked by track:/);
+    assert.deepEqual(structuredClone(previous), before);
+  }
+});
