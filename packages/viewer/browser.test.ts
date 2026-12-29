@@ -1,3 +1,4 @@
+import { assemblyBrowser } from "./assembly.browser.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
@@ -75,7 +76,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "030d970cfa63f0f0885e32a27a8c2aac2c372bd23756a55d195b07c7b77bec62");
+    "fa5367a68d6325af97ab3e06548cd45ffc9d1bb2fb63f25211587c41e719e4ee");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -455,6 +456,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     await a.locator("text").filter({hasText:"R12345.2"}).click();
     assert.equal(await selected(),upper);
   });
+  await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
   assert.deepEqual(errors,[]);
 });
 
