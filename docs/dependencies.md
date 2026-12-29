@@ -1,7 +1,7 @@
 # Dependency decisions
 
 The foundation uses only public, pinned development tooling. ZFB and its
-matching runtime 10.2.0 are MIT, including the zudo-react entry points and
+matching runtime 10.2.1 are MIT, including the zudo-react entry points and
 Wind compiler. npm resolves the platform binary and slugify helper. The
 runtime package brings Hono. TypeScript 6.0.3 and Playwright Core 1.66.1 are
 Apache-2.0, Node types and undici-types are MIT. Playwright Core needs a

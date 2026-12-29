@@ -76,7 +76,7 @@ cannot preserve them. Do not silently promote lossy imports to editable designs.
 
 ## Frontend and desktop boundary
 
-[ZFB 10.2.0](https://github.com/Takazudo/zudo-front-builder/tree/1af90f7064a94ad165b8530bd2068eae3d0b154c/docs/src/content/docs)
+[ZFB 10.2.1](https://github.com/Takazudo/zudo-front-builder/tree/ae12f783293f7572a369b0047afc40f438c13cce/docs/src/content/docs)
 supplies the automatic JSX transform, zudo-react, Wind and native bundler.
 The test page uses the server-side clientScript helper and a hashed client
 entry. A single mountClient component root owns live signals. Passing a raw
