@@ -84,7 +84,7 @@ test("repeated definitions keep distinct stable identities through rename, reord
   }
 });
 
-test("v2 preserves legitimate local singletons on complete v1 signals and single-pin sheets", async () => {
+test("both views preserve legitimate local singletons on complete v1 signals and single-pin sheets", async () => {
   const p = mixed();
   p.manifest.blocks.pop();
   p.manifest.circuits.pop();
@@ -99,6 +99,11 @@ test("v2 preserves legitimate local singletons on complete v1 signals and single
   assert(!v.nets.some(n => n.status));
   assert(!v.diagnostics.some(d => d.category === "intent"));
   assert.equal(v.parts.flatMap(p => p.pins).filter(p => p.source === "stage:middle").length, 3);
+  p.manifest.version = 1;
+  const legacy = readView(toView(await p.build()));
+  assert.equal(legacy.version, 1);
+  assert.deepEqual(legacy.nets, v.nets);
+  assert.deepEqual(legacy.sheets, v.sheets);
 });
 
 test("reject v2 physical assignments, ports, models, routes, unresolved unused definitions and incompatible libraries", async () => {
@@ -146,11 +151,16 @@ test("portable v2 recomputes the status, source membership, evidence and diagnos
   assert.throws(() => readView({ ...original, version: 1 }));
 });
 
-test("a single logical resistor can have two independent boundaries and no physical scope", async () => {
+function logicalProject() {
   const p = mixed();
   p.manifest.circuits.shift();
   p.manifest.blocks.shift();
   p.manifest.boards = [];
+  return p;
+}
+
+test("a single logical resistor can have two independent boundaries and no physical scope", async () => {
+  const p = logicalProject();
   p.d.components.length = 1;
   p.d.nets = ["a", "b"].map(pin => ({
     id: pin, name: pin.toUpperCase(), terminals: [{ component: "upper", pin }], status: "unresolved",
@@ -166,4 +176,54 @@ test("a single logical resistor can have two independent boundaries and no physi
   delete p.d.nets[0].status;
   await assert.rejects(p.build, e => e instanceof ProjectError && e.diagnostic.code === "circuit.shape" &&
     e.diagnostic.origin?.source === "circuit:logical" && e.diagnostic.origin.formatVersion === "2");
+});
+
+test("stripping all intent metadata cannot disguise an unresolved source as View 1", async () => {
+  const p = logicalProject();
+  // The same local ID in another occurrence cannot supply a missing peer.
+  p.manifest.blocks.push({ id: "other", circuit: "logical" });
+  const { circuits, ...legacy } = structuredClone(await p.view());
+  assert.deepEqual(circuits[0]!.unresolved, ["supply"]);
+  for (const net of legacy.nets) delete net.status;
+  legacy.diagnostics = legacy.diagnostics.filter(d => d.category !== "intent");
+  const downgraded = { ...legacy, version: 1 };
+  assert.throws(() => readView(downgraded), /Invalid source terminal count/);
+  assert.throws(() => readView(encode(downgraded)), /Invalid source terminal count/);
+});
+
+function relabel(v: ViewV2, source: string, name: string) {
+  v.nets.find(n => n.sources[0] === source)!.name = name;
+  v.signals.find(s => s.sources[0] === source)!.name = name;
+}
+
+test("the same logical net must have one name throughout repeated occurrences", async () => {
+  const p = logicalProject();
+  p.manifest.blocks.push({ id: "other", circuit: "logical" });
+  const view = await p.view();
+  for (const local of ["supply", "middle"]) {
+    const forged = structuredClone(view);
+    relabel(forged, "other:" + local, "DIFFERENT");
+    assert.throws(() => readView(forged), /Inconsistent definition/);
+  }
+});
+
+test("distinct logical nets cannot share a label within a definition", async () => {
+  const p = logicalProject();
+  p.manifest.blocks.push({ id: "other", circuit: "logical" });
+  const forged = structuredClone(await p.view());
+  for (const block of ["draft", "other"]) relabel(forged, block + ":supply", "GND");
+  assert.throws(() => readView(forged), /Inconsistent definition/);
+});
+
+test("separate logical definitions may reuse labels and choose different names for the same local ID", async () => {
+  const p = logicalProject();
+  p.manifest.circuits.push({ id: "second", file: "circuits/second.json" });
+  p.manifest.blocks.push({ id: "other", circuit: "second" });
+  const second = structuredClone(p.d);
+  second.project = "second";
+  second.nets[0].name = "OTHER";
+  p.resources.set("circuits/second.json", encode(second));
+  const view = await p.view();
+  assert.equal(view.nets.filter(n => n.name === "GND").length, 2);
+  assert.deepEqual(view.nets.filter(n => n.status).map(n => n.name), ["IN", "OTHER"]);
 });

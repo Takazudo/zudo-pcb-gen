@@ -19,9 +19,11 @@ export type CircuitIntent = { id: string; version: "1" | "2"; unresolved: string
 
 // Count real terminals across the whole source, never a board projection,
 // sheet or linked signal. The declaration alone decides which nets are open.
-function sourceIntent(parts: Part[], circuits: CircuitIntent[]) {
-  unique(circuits.map(c => c.id), "circuit");
+function sourceIntent(parts: Part[], circuits?: CircuitIntent[]) {
   const used = new Set(parts.map(p => p.circuit));
+  // View 1 has no intent table. Every source must still be complete.
+  circuits ??= [...used].map(id => ({ id, version: "1", unresolved: [] }));
+  unique(circuits.map(c => c.id), "circuit");
   for (const c of circuits) {
     check(used.has(c.id) && (c.version === "2" || !c.unresolved.length), "Invalid circuit intent");
     unique(c.unresolved, "unresolved net");
@@ -50,10 +52,10 @@ function sourceIntent(parts: Part[], circuits: CircuitIntent[]) {
 
 export function derive(base: Base, circuits?: CircuitIntent[]) {
   const { revision, parts, ports, inventory, assembly } = base;
-  const symbols = definitions(parts);
-  const unresolved = circuits && sourceIntent(parts, circuits);
+  const symbols = definitions(parts, base.nets);
+  const unresolved = sourceIntent(parts, circuits);
   const nets: (Net & { status?: "unresolved" })[] = base.nets.map(n => {
-    if (!unresolved || !n.sources.some(s => unresolved.has(s))) return n;
+    if (!n.sources.some(s => unresolved.has(s))) return n;
     check(n.board === null && n.sources.length === 1, "Invalid unresolved net scope");
     return { ...n, status: "unresolved" };
   });
