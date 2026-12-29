@@ -157,7 +157,10 @@ async function exercise(browser, origin, shots, expected, later) {
   await full.screenshot({path:join(shots,"full.png")});
   await full.close();
 
-  await page.locator('iframe[title="Divider diagram"]').scrollIntoViewIfNeeded();
+  const first = page.locator('iframe[title="Divider diagram"]');
+  const centerDiagram = () => first.evaluate(frame =>
+    frame.scrollIntoView({block:"center", behavior:"instant"}));
+  await centerDiagram();
   const root = diagram.locator("#viewer");
   await root.evaluate((e,data)=>e.viewer.update(data),later);
   assert.equal(await a.getAttribute("data-revision"),later.revision.manifest);
@@ -174,15 +177,32 @@ async function exercise(browser, origin, shots, expected, later) {
   assert(await a.getByText("Full screen").isVisible());
   await root.evaluate(e=>{ e.viewer.dispose(); e.viewer.dispose(); });
   assert.equal(await a.count(),0);
-  const first = page.locator('iframe[title="Divider diagram"]');
   await page.route("**/full/view.json", route => route.fulfill({status:404}));
   await first.evaluate(e=>e.replaceWith(e.cloneNode()));
   await a.getByText(/Unavailable/).waitFor();
+  await centerDiagram();
+  const retry = diagram.getByRole("button", {name:"Load viewer"});
+  // A sticky host header can cover the top of an otherwise visible frame.
+  // Check both documents before Playwright's click can scroll the target.
+  const unobstructed = await retry.evaluate(button => {
+    const frame = window.frameElement;
+    const outer = frame.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    for (const x of [rect.left + 4, rect.left + rect.width / 2, rect.right - 4]) {
+      for (const y of [rect.top + 1, rect.top + rect.height / 2, rect.bottom - 1]) {
+        if (!button.contains(document.elementFromPoint(x, y))) return false;
+        if (parent.document.elementFromPoint(outer.left + frame.clientLeft + x,
+            outer.top + frame.clientTop + y) !== frame) return false;
+      }
+    }
+    return true;
+  });
+  assert(unobstructed, "Retry control must be clear of host and viewer overlays");
   await shot("missing");
   await drawing(b).press("c");
   assert.equal(await b.getAttribute("data-view"),"copper");
   await page.unroute("**/full/view.json");
-  await diagram.getByText("Load viewer").click();
+  await retry.click();
   await ready(a);
   assert.equal(await a.getAttribute("data-selected"),middle);
   assert.equal(await b.getAttribute("data-view"),"copper");
