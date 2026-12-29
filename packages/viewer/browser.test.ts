@@ -41,6 +41,10 @@ async function sample(change:string) {
   if (change==="moved") obj.placements.find((p:{component:string})=>p.component==="upper").at[1]="74";
   if (change==="value") obj.components.find((c:{id:string})=>c.id==="upper").value="33k";
   if (change==="circuit") {manifest.boards=[];delete manifest.blocks[0].board;}
+  if (change==="pages") {
+    manifest.boards=[];
+    manifest.blocks=["first","second","third"].map(id=>({id,circuit:"divider"}));
+  }
   if (change==="long") manifest.sheets=[{id:"input",title:"Input channel control".repeat(2),parts:["stage:upper"]}];
   if (change!=="base") resources.set(file,encode(obj));
   return toView(await compileProject(await readProject(encode(manifest),resources)));
@@ -71,7 +75,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "f7124bc375f70584cab54937db2ed619bf49891ca6288fa5e44bc682d3094bec");
+    "030d970cfa63f0f0885e32a27a8c2aac2c372bd23756a55d195b07c7b77bec62");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -309,7 +313,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     await page.waitForFunction(()=>!!window.mount);
     await page.evaluate(({view,input})=>{
       const form=document.createElement("form"), root=document.getElementById("a")!;
-      form.onsubmit=e=>{e.preventDefault();form.dataset.submitted="yes";};
+      form.onsubmit=e=>{e.preventDefault();form.dataset.submitted=String(Number(form.dataset.submitted ?? 0)+1);};
       root.before(form);
       form.append(root);
       window.a=window.mount(root,{data:input,view,height:850});
@@ -389,6 +393,30 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     await search.press("Enter");
     assert.equal(await selected(),"pin:stage:upper:res:b");
     assert.equal(await page.locator("form").getAttribute("data-submitted"),null);
+  });
+  await t.test("three-page schematic navigation never submits its host form",async()=>{
+    await reset("schematic",await sample("pages"));
+    const form=page.locator("form");
+    const picker=a.getByRole("combobox",{name:"Schematic page",exact:true});
+    assert.equal(await picker.locator("option").count(),3);
+    const submissions:string[]=[];
+    for (const [direction,start] of [["Next","0"],["Previous","2"]] as const) {
+      const button=a.getByRole("button",{name:direction+" schematic page"});
+      for (const action of ["click","Enter","Space"]) {
+        await picker.selectOption(start);
+        if (action==="click") await shots(page,"page-"+start);
+        const before=await form.getAttribute("data-submitted");
+        if (action==="click") await button.click();
+        else await button.press(action);
+        assert.equal(await picker.inputValue(),"1");
+        if (await form.getAttribute("data-submitted")!==before) submissions.push(direction+" "+action);
+      }
+    }
+    assert.deepEqual(submissions,[]);
+    assert.equal(await a.locator('button:not([type="button"])').count(),0);
+    // The viewer must leave submission by the host itself intact.
+    await form.evaluate(f=>(f as HTMLFormElement).requestSubmit());
+    assert.equal(await form.getAttribute("data-submitted"),"1");
   });
   for (const view of ["schematic","guides"] as const) await t.test(view+" context menu returns keyboard focus",async()=>{
     await reset(view);

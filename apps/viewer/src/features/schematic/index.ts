@@ -239,7 +239,10 @@ export function renderCircuit(sheet:CircuitSheet,selected?:ObjectId,isolated=fal
   legend.textContent = "+ other pins";
   legend.title = "Number of terminals on other pages of the same net";
   legend.style.alignSelf = "center";
-  for (const button of [previous,next]) button.style.minWidth = "var(--control)";
+  for (const button of [previous,next]) {
+    button.type = "button";
+    button.style.minWidth = "var(--control)";
+  }
   controls.append(previous,picker,next,legend);
   function show(index:number) {
     const active = pages[index]!;
