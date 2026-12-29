@@ -12,7 +12,7 @@ function build(root: string) {
   const path = root+"/apps/viewer";
   mkdirSync(path+"/src",{recursive:true});
   for (const name of ["packages","node_modules"]) symlinkSync(resolve(name),root+"/"+name,"dir");
-  for (const name of ["pages","build.mjs","zfb.config.json","src/demo.ts","src/viewer.css","src/features"])
+  for (const name of ["pages","build.mjs","zfb.config.json","src/demo.ts","src/manual.tsx","src/viewer.css","src/features"])
     cpSync("apps/viewer/"+name,path+"/"+name,{recursive:true});
   cpSync("apps/viewer/src/viewer.client.tsx",path+"/src/shell.tsx");
   writeFileSync(path+"/src/viewer.client.tsx",`

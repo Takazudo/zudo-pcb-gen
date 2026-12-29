@@ -72,7 +72,10 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
   let camera=home(), repaint=()=>{};
   let opener:HTMLElement|SVGElement=trigger;
   const cameras=new Map<string,Camera>(), layers=new Map<string,Set<string>>();
-  const resize=new ResizeObserver(()=>{dismiss();repaint();});
+  // A queued first observation or a resize must not dismiss a newly
+  // opened menu. Keep its position and focus anchored to this mount.
+  const resize=new ResizeObserver(()=>{if (!menu.hidden) placeMenu();repaint();});
+  resize.observe(host);
   resize.observe(stage);
   function status(message:string,canRetry=false) {
     stale=message;
@@ -102,10 +105,13 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     menu.replaceChildren(...entries);
     menu.hidden=false;
     trigger.setAttribute("aria-expanded","true");
-    const box=host.getBoundingClientRect(), a=anchor.getBoundingClientRect();
+    placeMenu();
+    entries[0]!.focus();
+  }
+  function placeMenu() {
+    const box=host.getBoundingClientRect(), a=opener.getBoundingClientRect();
     menu.style.left=Math.max(4,Math.min(a.left-box.left,box.width-menu.offsetWidth-4))+"px";
     menu.style.top=Math.max(4,Math.min(a.bottom-box.top,box.height-menu.offsetHeight-4))+"px";
-    entries[0]!.focus();
   }
   const onBlur=(e:FocusEvent)=>{if (!host.contains(e.relatedTarget as Node|null)) dismiss(false);};
   host.addEventListener("focusout",onBlur);
@@ -330,7 +336,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     else if (view==="schematic")
       stage.append(page ? schematic(data,page,selected,cursor) : node("p","Unknown sheet · Choose a sheet"));
     else if (view==="parts" || view==="checks") reportView(view);
-    else if (view==="guides") stage.append(guides(data,board!,selected));
+    else if (view==="guides") guides(stage,data,board!,selected);
     else if (view==="3d") {
       const canvas=node("canvas"), ctx=canvas.getContext("2d");
       if (!ctx) stage.append(node("p","3D unavailable · Canvas 2D unsupported"));

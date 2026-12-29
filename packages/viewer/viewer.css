@@ -51,6 +51,7 @@
   & svg[aria-label="Schematic"] {background:#101924;--panel:#19232e;--muted:#a5b6c7;--line:#344250;--accent:#77e2c4}
   & svg text {font:16px ui-monospace,monospace}
   & :is([data-symbol],[data-net],[data-pick]) {cursor:pointer;color:var(--layer)}
+  & g[data-kind]:focus-visible {outline:none}
   & [data-net][aria-pressed=true] {color:#ffe477}
   & [data-symbol][data-probed] rect {stroke:#77e2c4;stroke-width:2}
   & [data-contact][data-probed] circle:first-of-type {fill:#77e2c4;r:6px}

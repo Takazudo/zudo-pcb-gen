@@ -62,6 +62,15 @@ export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string
       group.append(svg("circle",{...at,r:mm(c.kind==="via"?c.diameter:c.width)/2,fill:color}));
       if (c.kind==="via") group.append(svg("circle",{...at,r:mm(c.drill)/2,fill:"#0d1620"}));
     } else group.append(draw(rounded(point(c.at),c.width,c.height,c.angle,0),color));
+    // CSS pixel outlines in an SVG measured in mm can cover a whole pad.
+    // Size the focus ring in screen pixels, outside the actual hit target.
+    group.onfocus=()=>{
+      const gap=4/(group.getScreenCTM()?.a || 1);
+      const box=group.getBBox();
+      group.append(svg("rect",{class:"zpg-ring",x:box.x-gap,y:box.y-gap,width:box.width+2*gap,height:box.height+2*gap,
+        fill:"none",stroke:"#ffe196","stroke-width":2,"vector-effect":"non-scaling-stroke","pointer-events":"none"}));
+    };
+    group.onblur=()=>group.querySelector(".zpg-ring")?.remove();
     drawing.append(group);
   }
   return drawing;
@@ -69,7 +78,7 @@ export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string
 
 // The guide is deliberately normalized per axis. Draw all wires below all
 // labels and terminals, and keep the label background out of hit testing.
-export function guides(data:ViewV1, board:Board, selected:Probe) {
+export function guides(stage:HTMLElement, data:ViewV1, board:Board, selected:Probe) {
   const drawing = svg("svg",{viewBox:"0 0 720 480","aria-label":"Logical guides · normalized"});
   const fill="#103936";
   drawing.append(svg("rect",{x:40,y:40,width:640,height:400,rx:20,fill,stroke:"#508880"}));
@@ -97,15 +106,21 @@ export function guides(data:ViewV1, board:Board, selected:Probe) {
       terminals.append(group);
       if (board.models.length<=12) {
         const label=svg("text",{x:x(c.at[0]),y:y(c.at[1])-23,"text-anchor":"middle",
-          stroke:fill,"stroke-width":7,"paint-order":"stroke",fill:"#eef6f7"});
+          fill:"#eef6f7"});
         label.textContent=name;
         label.dataset.pick=c.id;
         labels.append(label);
       }
     }
   }
-  drawing.append(labels,terminals);
-  return drawing;
+  const masks=svg("g",{"pointer-events":"none",fill,"aria-hidden":"true",class:"zpg-masks"});
+  drawing.append(masks,labels,terminals);
+  stage.append(drawing);
+  // Mask every crossing, including the spaces between glyphs.
+  for (const label of labels.querySelectorAll("text")) {
+    const {x,y,width,height}=label.getBBox();
+    masks.append(svg("rect",{x:x-3,y:y-2,width:width+6,height:height+4}));
+  }
 }
 
 export function scene(data:ViewV1, board:Board, selected:Probe, ctx:CanvasRenderingContext2D, camera:Camera) {

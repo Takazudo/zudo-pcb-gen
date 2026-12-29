@@ -58,7 +58,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "88418ac03d0cb0d8aca62d9d601817c2eee4ed6d970173de0ab281ad4a726c6c");
+    "24cc043e2d939bb2dbb7027c968c280dd1bc5b28c21be640c2f1b3023de9669f");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -112,13 +112,29 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await host.locator('[data-kind="track"]').count(),6);
     assert.equal(await host.locator('[data-kind="via"]').count(),2);
     const pad=host.locator('[data-pick="'+upper+'"]');
+    const track=host.locator('[data-pick="board:front:segment:feed"] line');
+    const pt=await track.evaluate(el=>{
+      const line=el as SVGLineElement;
+      const p=line.getPointAtLength(line.getTotalLength()/2).matrixTransform(line.getScreenCTM()!);
+      return {x:p.x,y:p.y};
+    });
+    await page.mouse.click(pt.x,pt.y);
+    assert.equal(await host.getAttribute("data-selected"),"board:front:segment:feed");
+    await select("schematic");
+    assert.equal(await host.locator("[data-circuit-net][aria-pressed=true]").count(),1);
+    await select("pcb");
     await pad.click();
     await select("schematic");
     assert.equal(await host.locator("[data-contact][data-probed]").getAttribute("data-contact"),"pin:stage:upper:res:b");
     await select("copper");
     await host.getByText("Start path",{exact:true}).click();
     await host.locator('[data-pick="'+tap+'"]').click();
-    assert.ok(await host.locator("[data-path]").count()>2);
+    assert.equal(await host.locator("[data-path]").count(),7);
+    const circle=host.locator('[data-pick="'+tap+'"]');
+    await circle.focus();
+    assert.equal(await circle.locator(".zpg-ring").getAttribute("vector-effect"),"non-scaling-stroke");
+    assert.equal(await circle.evaluate(e=>getComputedStyle(e).outlineStyle),"none");
+    await shots(page,route==="/"?"path":"path-offline");
     assert.match(await host.innerText(),/Contacts ·/i);
     await select("3d");
     await host.locator("canvas").waitFor();
@@ -133,7 +149,13 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await host.getAttribute("data-view"),"pcb");
     await select("guides");
     assert.equal(await host.locator("svg text").count(),7);
-    assert.equal(await host.locator("svg text").first().evaluate(t=>getComputedStyle(t).paintOrder),"stroke");
+    assert.ok(await host.locator("svg").evaluate(svg=>{
+      const masks=[...svg.querySelectorAll(".zpg-masks rect")];
+      return masks.length===7 && [...svg.querySelectorAll("text")].every((t,i)=>{
+        const a=t.getBoundingClientRect(), b=masks[i]!.getBoundingClientRect();
+        return b.left<a.left && b.right>a.right && b.top<a.top && b.bottom>a.bottom;
+      });
+    }));
     await select("pcb");
     await pad.click();
     assert.equal(await host.getAttribute("data-revision"),data.revision.manifest);
@@ -156,6 +178,12 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
       const bounds=await host.getByRole("menu").boundingBox();
       assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=width);
       await shots(page,width+(route==="/"?"-menu":"-menu-offline"));
+      if (width===821) {
+        await page.setViewportSize({width:819,height:900});
+        await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+        assert.ok(await host.getByRole("menu").isVisible());
+        assert.ok(await host.getByRole("menu").evaluate(e=>e.contains(document.activeElement)));
+      }
       await page.keyboard.press("Escape");
       assert.ok(await menu.evaluate(e=>e===document.activeElement));
     }
