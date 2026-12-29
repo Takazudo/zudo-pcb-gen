@@ -62,6 +62,26 @@ function pending<T>() {
   return {promise,resolve,reject};
 }
 
+test("a matching schematic and board require their own same-revision netlist",async () => {
+  const {circuitProject}=await import("../../apps/viewer/src/features/schematic/project.ts");
+  const session=new Session();
+  const file=(name:string)=>new File([],name);
+  const board=file("control.rev2.kicad_pcb"), sheet=file("control.rev2.kicad_sch");
+  const other=file("control.net");
+  for (const files of [[board,sheet],[sheet,board],[other,sheet,board]]) {
+    await session.open(circuitProject(files));
+    assert.equal(session.snapshot,undefined);
+    assert.equal(session.diagnostics[0]?.code,"viewer.circuit");
+    assert.match(session.status,/^Invalid · Missing control\.rev2\.net\..*KiCad vE S-expression.*same revision/);
+  }
+  for (const files of [[board,file("other.kicad_sch")],[sheet,board,sheet],
+    [sheet,board,file("control.rev2.json")],[board,sheet,other,file("extra.net")]]) {
+    await session.open(circuitProject(files));
+    assert.equal(session.snapshot,undefined);
+    assert.match(session.status,/^Invalid · Choose matching/);
+  }
+});
+
 test("only an accepted structured revision exposes its exact board and mapping",async () => {
   const {compile}=await import("../schematic-layout/examples.ts");
   const {bindingFor,circuitProject}=await import("../../apps/viewer/src/features/schematic/project.ts");
