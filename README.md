@@ -6,6 +6,12 @@ source files unchanged.
 The repository also includes tools for generating and checking small
 synthetic KiCad projects from versioned JSON.
 
+## Watch a local project
+
+[Create a project from local packages](docs/getting-started.md) to edit
+circuit and board JSON, inspect changes in the browser and build a static
+site or single offline document. The starter uses synthetic data.
+
 ## Open the browser viewer
 
 From the repository root, use Node 24.22.3, npm 11 and Python 3.
