@@ -2,7 +2,8 @@ import type { Board } from "../kicad/index.ts";
 import type { SourceForm } from "../kicad/model.ts";
 import { children } from "../kicad/sexpr.ts";
 import type { Diagnostic, ObjectId } from "../contracts/index.ts";
-import { contact, disk, enclosed, fill, rounded, trace, type Shape } from "./geometry.ts";
+import { spatialContact } from "./spatial.ts";
+import { disk, enclosed, fill, rounded, trace, type Shape } from "./geometry.ts";
 
 export type Copper = {
   id: string;
@@ -20,20 +21,24 @@ export type Copper = {
 };
 type Contacts = Map<string, string[]>;
 
-function contacts(items: Copper[]): Contacts {
+export type InspectionOptions = {
+  signal?: AbortSignal;
+  // Synchronous checkpoints. A caller can abort from this callback.
+  onProgress?: (progress: { objects: number; comparisons: number; work: number; complete: boolean }) => void;
+  /** Optional tighter bound for the whole inspection. */
+  maxWork?: number;
+};
+
+function contacts(items: Copper[], compare: () => void, contact: ReturnType<typeof spatialContact>): Contacts {
   const links = new Map<string,string[]>(items.map(i=>[i.id,[]]));
   const ordered = [...items].sort((a,b)=>a.shape.left-b.shape.left);
-  let comparisons = 0;
-  let edgePairs = 0;
   for (const [index,a] of ordered.entries()) {
     for (let j=index+1;j<ordered.length;j++) {
       const b = ordered[j]!;
       if (a.shape.right < b.shape.left) break;
-      if (++comparisons>2_000_000) throw Error("Too many overlapping copper objects");
+      compare();
       if (!a.layers.some(l=>b.layers.includes(l)) ||
           a.shape.top>b.shape.bottom || b.shape.top>a.shape.bottom) continue;
-      edgePairs += a.shape.edges.length*b.shape.edges.length;
-      if (edgePairs>50_000_000) throw Error("Copper intersections exceed inspection limits");
       if (!contact(a,b)) continue;
       links.get(a.id)!.push(b.id);
       links.get(b.id)!.push(a.id);
@@ -91,7 +96,12 @@ function netView(name: string, all: Copper[], links: Contacts, cuts: readonly st
 }
 export type NetView = ReturnType<typeof netView>;
 
-export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] = [], source?: SourceForm) {
+export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] = [], source?: SourceForm,
+                              options: InspectionOptions = {}) {
+  const { signal, onProgress, maxWork = 50_000_000 } = options;
+  signal?.throwIfAborted();
+  if (!Number.isSafeInteger(maxWork) || maxWork<1 || maxWork>50_000_000)
+    throw RangeError("Invalid copper inspection work limit");
   // The normalized board does not carry chamfer or per-layer padstack fields.
   const padForms = new Map(source && source.root.tag==="kicad_pcb" ?
     children(source.root,"footprint").flatMap(fp=>children(fp,"pad").map(p=>[p.span[0],p] as const)) : []);
@@ -102,7 +112,28 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
   const limited = new Set<string>();
   const items: Copper[] = [];
   const ids = new Set<string>();
-  let edges = 0;
+  let edges = 0, comparisons = 0, work = 0, next = 4096;
+  function report(complete = false) {
+    signal?.throwIfAborted();
+    onProgress?.({ objects:items.length, comparisons, work, complete });
+    signal?.throwIfAborted();
+  }
+  // Bound all nets together. No partial graph can escape an exhausted
+  // budget, including a graph with apparent opens from unchecked contacts.
+  function compare() {
+    if (++comparisons>2_000_000)
+      throw Error("Too many overlapping copper objects · inspection incomplete after 2000000 comparisons");
+    if (comparisons%4096===0) report();
+  }
+  const contact = spatialContact(cost=>{
+    if (work+cost>maxWork)
+      throw Error("Copper intersections exceed inspection limits · inspection incomplete at work limit "+maxWork);
+    work += cost;
+    if (work>=next) {
+      report();
+      next = work+4096;
+    }
+  });
   const skipped = new Set(diagnostics.filter(d=>d.code==="kicad.pad").map(d=>d.origin?.span?.[0]));
   function omit(net: string, reason: string) {
     limited.add(net);
@@ -117,6 +148,7 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
     if (ids.has(id)) throw Error("Duplicate copper identity");
     ids.add(id);
     items.push({ ...item,id });
+    if (items.length%256===0) report();
   }
   function expand(names: string[]) {
     const outer = [layers[0]!,layers.at(-1)!];
@@ -196,7 +228,9 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
   }
   for (const name of limited) if (name && !byName.has(name)) byName.set(name,[]);
   const nets = new Map<string,NetView>();
-  for (const [name,group] of byName) nets.set(name,netView(name,group,contacts(group),[]));
+  report();
+  for (const [name,group] of byName) nets.set(name,netView(name,group,contacts(group,compare,contact),[]));
+  report(true);
   function search(query: string) {
     const term = query.trim().toLowerCase();
     return [...nets.values()].filter(n=>n.name.toLowerCase().includes(term) ||
