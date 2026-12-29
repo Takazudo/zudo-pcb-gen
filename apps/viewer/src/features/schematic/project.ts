@@ -69,8 +69,13 @@ async function readGroup(ticket:Request, files:readonly File[]) {
   const circuit=files.find(file=>file.name===name+".json");
   const schematic=files.find(file=>file.name===name+".kicad_sch");
   const netlist=files.find(file=>file.name===name+".net");
-  if (!pcb || !name || !(circuit ? files.length===2 : files.length===3 && schematic && netlist))
+  if (!pcb || !name || !(circuit ? files.length===2 : files.length===3 && schematic && netlist)) {
+    if (pcb && name && schematic && !netlist &&
+        (files.length===2 || (files.length===3 && files.some(file=>file.name.endsWith(".net")))))
+      throw Error("Missing "+name+".net. Select the board and single schematic sheet together with the "+
+        "KiCad vE S-expression netlist exported from the same revision. This export supplies the pin connections.");
     throw Error("Choose matching .kicad_pcb and either .json or .kicad_sch + .net");
+  }
   if (files.some(file=>file.size>16*1024*1024)) throw Error("Preview limit is 16 MiB per file");
   const bytes = async (file:File) => new Uint8Array(await file.arrayBuffer());
   const inputs = new Map([[pcb.name,await bytes(pcb)]]);
