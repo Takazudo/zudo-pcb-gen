@@ -78,7 +78,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "0fe330643024ad7514aaa57de3ff9cc3cb339fdaebf84ceeff26f40b1ec9bb2d");
+    "9263dd0e6eb6f611cb715e826babf851a2cbdcc8acb4ffef477005791bc1dffb");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -459,6 +459,39 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await selected(),upper);
   });
   await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
+  await t.test("Tab reveals the entire Start path button on a disconnected board",async()=>{
+    const {manifestBytes,resources}=twoBoard();
+    const file="boards/front/board.json";
+    const layout=JSON.parse(new TextDecoder().decode(resources.get(file)!));
+    layout.vias=layout.vias.filter((via:{id:string})=>via.id!=="up");
+    resources.set(file,encode(layout));
+    const {stageProject}=await import(resolve("tools/pack-viewer.mjs"));
+    site=join(temp,"disconnected");
+    stageProject(pack,site,toView(await compileProject(await readProject(manifestBytes,resources))));
+    const fine=await browser.newPage({viewport:{width:821,height:900},locale:"ja",reducedMotion:"reduce"});
+    try {
+      await fine.goto(base+"/");
+      assert.ok(await fine.evaluate(()=>matchMedia("(pointer: fine)").matches));
+      await fine.getByLabel("Board",{exact:true}).selectOption("instance:panel");
+      await fine.locator('[data-pick="pad:front:front:upper:chip:2"]').click();
+      await fine.getByRole("button",{name:"Copper",exact:true}).click();
+      await fine.getByText("Disconnected · 2 pad groups",{exact:true}).scrollIntoViewIfNeeded();
+      await fine.getByRole("button",{name:"board:front:segment:west",exact:true}).focus();
+      await fine.keyboard.press("Tab");
+      const start=fine.getByRole("button",{name:"Start path",exact:true});
+      const bounds=await start.evaluate(el=>{
+        const r=el.getBoundingClientRect(), frame=el.parentElement!.getBoundingClientRect();
+        return {focused:el===document.activeElement,top:r.top-frame.top,bottom:frame.bottom-r.bottom,
+          left:r.left-frame.left,right:frame.right-r.right};
+      });
+      assert.ok(bounds.focused && bounds.top>=0 && bounds.bottom>=0 &&
+        bounds.left>=0 && bounds.right>=0,JSON.stringify(bounds));
+      await fine.keyboard.press("Enter");
+      await fine.getByRole("button",{name:"Clear path",exact:true}).waitFor();
+      await fine.keyboard.press("Escape");
+      assert.equal(await fine.locator(".zpg-viewer").getAttribute("data-selected"),"");
+    } finally { await fine.close(); }
+  });
   await t.test("touch controls and continuity actions fit the compact and wide Inspector",async()=>{
     const touch=await browser.newPage({viewport:{width:360,height:800},locale:"ja",hasTouch:true,reducedMotion:"reduce"});
     try {
