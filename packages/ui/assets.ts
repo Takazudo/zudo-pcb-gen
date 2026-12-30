@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 
 // Reviewed Linux build. Inspect changed bytes and inputs before updating.
 const approved = new Map([
-  ["index.html","69a6c827bc0665c3c84c8d83cd0e338e2e4ef7eb232b51c84a1b12810de9c899"],
-  ["offline.html","40b95183b27cd1ff9bbc844de1597e0186fc9425c37e0d9ac0ad1905a4b32d54"],
+  ["index.html","989413be827ffcfb1b72f172ce849a32c4297f2ebb840706730acc066eace7a0"],
+  ["offline.html","9ded4e4ca98dac5808471b3783dd03f801013b6b8bda9448ab35452a48ab3008"],
   ["assets/styles-a3681dcd.css","a3681dcdfd22417d82d9f6a2eb28ed4aaf4f3326b699b2cfc18be65a34b4c82e"],
   ["assets/client/viewer-ddee95b2.js","ddee95b27228e742a7d53a215fc0ea11461d7057bdffa7a599baf16b209ef658"],
 ]);

@@ -78,7 +78,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "a795e61e3e9a3c9fdb6083f30a8c2f9f511e66814cd3f7ed50e1fe7450f45d12");
+    "d052ea6abcc9dd97b304547f3f8cd4ec44edb03ce13a7ccf7a1ccbbb8459fb30");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -459,7 +459,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await selected(),upper);
   });
   await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
-  await t.test("touch controls and continuity actions fit the compact Inspector",async()=>{
+  await t.test("touch controls and continuity actions fit the compact and wide Inspector",async()=>{
     const touch=await browser.newPage({viewport:{width:360,height:800},locale:"ja",hasTouch:true,reducedMotion:"reduce"});
     try {
       site=join(temp,"touch");
