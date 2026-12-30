@@ -25,7 +25,8 @@ export function probe(data: ProjectView, id: string) {
   const sheets = owner?.sheets ?? data.sheets.filter(s => data.parts.some(p =>
     s.parts.includes(p.id) && p.pins.some(t => t.net === net?.id))).map(s => s.id);
   return { item, part, pin, net, sheets, pads: pins.flatMap(p => p.pads),
-    design: part?.board ?? net?.board, valid: !!(part || net) };
+    // A logical part's null board is its scope, even when no pin or net is selected.
+    design: part ? part.board : net?.board, valid: !!(part || net) };
 }
 export type Probe = ReturnType<typeof probe>;
 
