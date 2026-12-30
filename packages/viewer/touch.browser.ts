@@ -1,24 +1,45 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 
-async function checkInspector(page:Page, width:number) {
+async function checkInspector(page:Page, width:number, pad:string) {
   const status=page.getByText("Connected · 1 pad group",{exact:true});
   await status.scrollIntoViewIfNeeded();
-  const {clipped,small}=await status.evaluate(text=>{
-    const frame=text.parentElement!.getBoundingClientRect();
-    const clipped=[...text.parentElement!.querySelectorAll("button"),text].filter(el=>{
+  const {clipped,small,overflow}=await status.evaluate(text=>{
+    const inspector=text.parentElement!;
+    const frame=inspector.getBoundingClientRect();
+    const clipped=[...inspector.querySelectorAll("button"),text].filter(el=>{
       const r=el.getBoundingClientRect();
       const intersects=r.right>frame.left && r.left<frame.right && r.bottom>frame.top && r.top<frame.bottom;
-      return (el===text || intersects) &&
+      return (el===text || intersects || innerWidth>820) &&
         (r.left<frame.left || r.right>frame.right || r.top<frame.top || r.bottom>frame.bottom);
     }).map(el=>el.textContent);
     const small=[...document.querySelectorAll(".zpg-viewer :is(button,input,select,a)")].filter(el=>{
       const {width,height}=el.getBoundingClientRect();
       return width && height && (width<44 || height<44);
     }).map(el=>el.getAttribute("aria-label") ?? el.textContent);
-    return {clipped,small};
+    const overflow=[...document.querySelectorAll<HTMLElement>(".zpg-viewer :is(button,input,select,a)")].filter(el=>{
+      const r=el.getBoundingClientRect();
+      if (!r.width || !r.height) return false;
+      if (el.matches("button") && (el.scrollHeight>el.clientHeight || el.scrollWidth>el.clientWidth)) return true;
+      if (inspector.contains(el)) return false;
+      return r.left<0 || r.right>innerWidth || r.top<0 || r.bottom>innerHeight;
+    }).map(el=>el.getAttribute("aria-label") ?? el.textContent);
+    return {clipped,small,overflow};
   });
-  assert.deepEqual({width,clipped,small},{width,clipped:[],small:[]});
+  assert.deepEqual({width,pad,clipped,small,overflow},{width,pad,clipped:[],small:[],overflow:[]});
+  const actions=page.getByLabel("Inspector",{exact:true}).getByRole("button");
+  assert.equal(await actions.count(),10);
+  await actions.first().focus();
+  for(let i=0;i<10;i++){
+    if(i) await page.keyboard.press("Tab");
+    const action=await actions.nth(i).evaluate(async el=>{
+      await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      const r=el.getBoundingClientRect(), frame=el.parentElement!.getBoundingClientRect();
+      return {name:el.textContent,visible:document.activeElement===el && r.top>=frame.top && r.bottom<=frame.bottom &&
+        r.left>=frame.left && r.right<=frame.right};
+    });
+    assert.ok(action.visible,width+"px "+pad+" "+action.name);
+  }
 }
 
 export async function touchInspector(page:Page, url:string) {
@@ -32,7 +53,7 @@ export async function touchInspector(page:Page, url:string) {
   await select("upper:chip:2");
   for (const width of [360,767,768,820]) {
     await page.setViewportSize({width,height:width===360?800:900});
-    await checkInspector(page,width);
+    await checkInspector(page,width,"upper:chip:2");
   }
   await page.getByText(/Go to core:out/).tap();
   assert.equal(await page.locator(".zpg-viewer").getAttribute("data-selected"),"pin:core:tap:point:tip");
@@ -42,7 +63,7 @@ export async function touchInspector(page:Page, url:string) {
     for (const [pad,segment] of [["upper:chip:2","west"],["lower:chip:1","east"]] as const) {
       await page.goto(url);
       await select(pad);
-      await checkInspector(page,width);
+      await checkInspector(page,width,pad);
       const contact=page.getByRole("button",{name:"board:front:segment:"+segment,exact:true});
       await page.getByRole("button",{name:"Start path",exact:true}).focus();
       await page.keyboard.press("Shift+Tab");
@@ -53,4 +74,11 @@ export async function touchInspector(page:Page, url:string) {
       }),width+"px "+segment);
     }
   }
+
+  // Wider glyphs can wrap the second pin onto another row and push Start path below the fold.
+  await page.setViewportSize({width:821,height:900});
+  await page.goto(url);
+  await page.addStyleTag({content:".zpg-viewer {font-family:monospace}"});
+  await select("lower:chip:1");
+  await checkInspector(page,821,"lower:chip:1 (monospace)");
 }
