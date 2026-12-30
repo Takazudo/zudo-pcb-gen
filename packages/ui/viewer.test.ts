@@ -982,18 +982,46 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
   assert.match(await missing.innerText(),/KiCad vE S-expression netlist.*same revision.*pin connections/);
   assert.ok(await summary.isHidden());
   assert.equal(await stage.locator("svg").count(),0);
-  await l("#circuit-files").setInputFiles(group);
-  await summary.filter({hasText:"Matched"}).waitFor();
-  await click("Schematic");
-  await stage.locator('[aria-label="GND"] [data-contact] circle').last().click();
-  await click("Copper inspector");
-  assert.equal(await dialog.locator(".details h3").innerText(),"GND");
-  assert.equal(await selected.count(),2);
-  await dialog.locator('[data-selected]').last().click();
-  const occurrence=await selected.getAttribute("data-selected");
-  await close();
-  await click("Board");
-  assert.equal(await stage.locator("circle[data-probed]").getAttribute("data-land"),occurrence);
+  async function probeRepeatedLand() {
+    await l("#circuit-files").setInputFiles(group);
+    await summary.filter({hasText:"Matched"}).waitFor();
+    await click("Schematic");
+    await stage.locator('[aria-label="GND"] [data-contact] circle').last().click();
+    await click("Copper inspector");
+    assert.equal(await dialog.locator(".details h3").innerText(),"GND");
+    assert.equal(await selected.count(),2);
+    await dialog.locator('[data-selected]').last().click();
+    const occurrence=await selected.getAttribute("data-selected");
+    await close();
+    await click("Board");
+    assert.equal(await stage.locator("circle[data-probed]").getAttribute("data-land"),occurrence);
+  }
+  await probeRepeatedLand();
+  if ([390,820,821,1440].includes(page.viewportSize()!.width)) {
+    const stem="audio"+"x".repeat(110);
+    const files=["tone.kicad_sch",stem+".kicad_pcb",stem+".kicad_sch"].map(name=>({
+      name,mimeType:"application/octet-stream",buffer:Buffer.from("x"),
+    }));
+    for (const name of ["","tone.net",stem+".net"]) {
+      const message=name===stem+".net"
+        ? "This viewer supports one schematic sheet per import. Selecting a matching .net file "+
+          "does not enable multi-sheet import. You can inspect the PCB separately in Copper."
+        : "Missing "+stem+".net. A single-sheet import requires a KiCad vE S-expression netlist "+
+          "exported from the same revision. This viewer cannot open multiple schematic sheets. "+
+          "You can inspect the PCB separately in Copper.";
+      await click("Application menu");
+      const chooser=page.waitForEvent("filechooser");
+      await page.getByRole("menuitem",{name:"Open circuit files…"}).click();
+      await (await chooser).setFiles(name?[{...files[0]!,name},...files]:files);
+      const warning=stage.locator("p").filter({hasText:message});
+      await warning.waitFor();
+      assert.ok(await warning.evaluate(e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight));
+      assert.ok(await summary.isHidden());
+      assert.equal(await stage.locator("svg, [data-probed], [data-contact]").count(),0);
+      assert.equal(await l("#nets [data-net], #details h3").count(),0);
+      await probeRepeatedLand();
+    }
+  }
 
   // A manual board read resolving after dialog replacement cannot select
   // a net on the project, including when both have the same terminal IDs.

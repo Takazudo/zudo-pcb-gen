@@ -1,3 +1,4 @@
+import { preflightHierarchy } from "./hierarchy.ts";
 import { readCircuit, sha256 } from "../../../../../packages/circuit/index.ts";
 import { objectId, projectId, revision, sameRevision, sourceId, type ObjectId, type Request, type Revision, type Snapshot } from "../../../../../packages/contracts/index.ts";
 import { importProject, type Board } from "../../../../../packages/kicad/index.ts";
@@ -74,6 +75,24 @@ async function readGroup(ticket:Request, files:readonly File[]) {
         (files.length===2 || (files.length===3 && files.some(file=>file.name.endsWith(".net")))))
       throw Error("Missing "+name+".net. Select the board and single schematic sheet together with the "+
         "KiCad vE S-expression netlist exported from the same revision. This export supplies the pin connections.");
+    if (pcb && name && schematic && files.length>=3 && files.length<=18) {
+      // The helper can also report "netlist" for multiple exports. Exclude
+      // ambiguous groups and receipts before translating either diagnostic.
+      const {code}=preflightHierarchy(files);
+      const expected=name+".net";
+      const exports=files.filter(file=>file.name.endsWith(".net"));
+      const sheets=files.filter(file=>file.name.endsWith(".kicad_sch"));
+      if ((code==="viewer.hierarchy.netlist" || code==="viewer.hierarchy.evidence") &&
+          sheets.length>=2 && exports.length<=1 && files.length===1+sheets.length+exports.length &&
+          (!exports.length || netlist || exports[0]!.name.toLowerCase()!==expected.toLowerCase())) {
+        if (code==="viewer.hierarchy.netlist")
+          throw Error("Missing "+expected+". A single-sheet import requires a KiCad vE S-expression netlist "+
+            "exported from the same revision. This viewer cannot open multiple schematic sheets. "+
+            "You can inspect the PCB separately in Copper.");
+        throw Error("This viewer supports one schematic sheet per import. Selecting a matching .net file "+
+          "does not enable multi-sheet import. You can inspect the PCB separately in Copper.");
+      }
+    }
     throw Error("Choose matching .kicad_pcb and either .json or .kicad_sch + .net");
   }
   if (files.some(file=>file.size>16*1024*1024)) throw Error("Preview limit is 16 MiB per file");
