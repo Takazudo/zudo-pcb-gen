@@ -29,6 +29,7 @@ async function verifyRoute(surface:string, offline:boolean) {
   const errors: string[] = [];
   console.log(engine.name(), browser.version());
   try {
+    const completedDiagnostics:number[]=[];
     const delivery=surface==="scene delivery";
     const widths=delivery ? [offline?821:822,390] : [390,...(surface==="routing"?[499,500,501]:[]),819,820,821,822,1440];
     for (const width of widths) {
@@ -91,7 +92,8 @@ async function verifyRoute(surface:string, offline:boolean) {
         continue;
       }
       if (surface==="paired" || surface==="copper" || surface==="scene" || surface==="routing") {
-        await (surface==="paired" ? checkPair : surface==="routing" ? checkRouting : surface==="scene" ? checkScene : checkCopper)(page,shot);
+        if (surface==="paired") await checkPair(page,shot,completedDiagnostics);
+        else await (surface==="routing" ? checkRouting : surface==="scene" ? checkScene : checkCopper)(page,shot);
         if (surface==="paired" && width===390) {
           await page.reload();
           await loc("#stage svg").waitFor();
@@ -206,6 +208,10 @@ async function verifyRoute(surface:string, offline:boolean) {
       if (width===390 || width===1440) await checkProjectionLabels(page,shot);
       await page.close();
       assert.deepEqual(errors,[]);
+    }
+    if (surface==="paired") {
+      assert.deepEqual(completedDiagnostics,[390,820,821,1440]);
+      console.log("Multi-sheet rejection and recovery",offline?"/offline.html":"/",completedDiagnostics);
     }
   } finally { await browser.close(); }
 }
@@ -802,7 +808,7 @@ async function checkSceneDelivery(page:Page,width:number,shot:(name:string)=>Pro
   }
 }
 
-async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
+async function checkPair(page:Page,shot:(name:string)=>Promise<void>,completedDiagnostics:number[]) {
   const l=(selector:string)=>page.locator(selector);
   const click=(name:string)=>page.getByRole("button",{name,exact:true}).first().click();
   const press=(key:string)=>page.keyboard.press(key);
@@ -926,7 +932,8 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
   await click("Refresh");
   await page.getByText("Current",{exact:true}).waitFor();
   assert.doesNotMatch(await summary.innerText(),/probes off/);
-  if (page.viewportSize()!.width!==390 && page.viewportSize()!.width!==1440) return;
+  const width=page.viewportSize()!.width;
+  if (![390,820,821,1440].includes(width)) return;
   // Delay the actual scene byte read beyond replacement by a board without
   // an outline or value evidence. Neither result may restore the old scene.
   await page.evaluate(()=>{
@@ -997,7 +1004,7 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
     assert.equal(await stage.locator("circle[data-probed]").getAttribute("data-land"),occurrence);
   }
   await probeRepeatedLand();
-  if ([390,820,821,1440].includes(page.viewportSize()!.width)) {
+  {
     const stem="audio"+"x".repeat(110);
     const files=["tone.kicad_sch",stem+".kicad_pcb",stem+".kicad_sch"].map(name=>({
       name,mimeType:"application/octet-stream",buffer:Buffer.from("x"),
@@ -1021,6 +1028,7 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>) {
       assert.equal(await l("#nets [data-net], #details h3").count(),0);
       await probeRepeatedLand();
     }
+    completedDiagnostics.push(page.viewportSize()!.width);
   }
 
   // A manual board read resolving after dialog replacement cannot select
