@@ -61,6 +61,12 @@
     color:inherit;background:var(--panel);padding:var(--gap);border-radius:8px;
     border:1px solid var(--line);box-shadow:0 10px 32px #0008;overflow:auto
   }
+  @media (pointer:fine) {
+    @container (width > 820px) {
+      /* Keyboard scrolling can round down at a fractional Inspector edge. */
+      & aside[aria-label] button:focus-visible {scroll-margin-block:1px}
+    }
+  }
   @media (pointer:coarse) {
     --control:max(44px,2rem);--inspector-min:16rem;
     & :is(button,input,select,a) {min-width:var(--control)}
