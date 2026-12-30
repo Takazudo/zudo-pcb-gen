@@ -1,4 +1,5 @@
 import { assemblyBrowser, occurrenceFocus, stackSample } from "./assembly.browser.ts";
+import { touchInspector } from "./touch.browser.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
@@ -77,7 +78,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "5472444670d9f02cc69429f19779c6d65ec6f9b001d53ef16e22c5a3f392aa94");
+    "3d6c75812088d8f678a48794aeb3c1607556c39bd3763c2ab9eeb80b71bdac06");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -458,6 +459,15 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await selected(),upper);
   });
   await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
+  await t.test("touch controls and continuity actions fit the compact and wide Inspector",async()=>{
+    const touch=await browser.newPage({viewport:{width:360,height:800},locale:"ja",hasTouch:true,reducedMotion:"reduce"});
+    try {
+      site=join(temp,"touch");
+      const {stageProject}=await import(resolve("tools/pack-viewer.mjs"));
+      stageProject(pack,site,await stackSample());
+      await touchInspector(touch,base+"/");
+    } finally { await touch.close(); }
+  });
   await t.test("occurrence toggles stay visible in the compact Inspector",async()=>{
     const data=await stackSample(true);
     const {stageProject}=await import(resolve("tools/pack-viewer.mjs"));
