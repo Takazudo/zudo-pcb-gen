@@ -303,17 +303,26 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   const load = (board:string)=>dialog.locator('input[type="file"]').setInputFiles({
     name:"linked.kicad_pcb",mimeType:"text/plain",buffer:Buffer.from(board),
   });
+  const poly = '(gr_poly (pts (xy 2 3) (xy 9 3) (xy 9 5) (xy 2 5)) (fill solid) (layer "F.Cu"))';
+  const artwork = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) '+poly+')';
   if (checkFocus) {
-    const poly = '(gr_poly (pts (xy 2 3) (xy 9 3) (xy 9 5) (xy 2 5)) (fill solid) (layer "F.Cu"))';
     const pair = `(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
       (net "LINK") (footprint "Lab:Pair" (property "Reference" "J5") (layer "F.Cu") (at 2 4)
         (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (net "LINK"))
         (pad "2" smd rect (at 7 0) (size 2 2) (layers "F.Cu") (net "LINK")))`;
+    if (page.viewportSize()!.width===390) {
+      assert.ok(await details.evaluate(e=>{e.scrollTop=e.scrollHeight;return e.scrollTop>0;}));
+    }
     const chooser=page.waitForEvent("filechooser");
     await button("Open PCB").click();
     await (await chooser).setFiles({name:"bridge".repeat(32)+".kicad_pcb",mimeType:"text/plain",
       buffer:Buffer.from(pair+poly.slice(0,-1)+' (net "LINK")))')});
     await button("Partial · LINK · 2").waitFor();
+    assert.ok(await details.evaluate(e=>{
+      const bounds=e.getBoundingClientRect();
+      return e.scrollTop===0 && e.querySelector("h3")!.getBoundingClientRect().top>=bounds.top &&
+        e.querySelector("strong")!.getBoundingClientRect().bottom<=bounds.bottom;
+    }));
     assert.match(await details.innerText(),/Incomplete geometry[\s\S]*Path unknown/);
     assert.doesNotMatch(await details.innerText(),/Open ·|Connected in model|No copper path/);
     assert.match(await dialog.locator(".status strong").innerText(),/Inspection only.*Copper polygons omitted/);
@@ -341,6 +350,7 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
     await button("Refresh").click();
     await dialog.getByText(/^Stale/).waitFor();
     assert.match(await report.innerText(),/Assigned copper polygons omitted/);
+    assert.match(await dialog.locator(".status strong").innerText(),/Copper polygons omitted/);
     await button("Refresh").click();
     await dialog.getByText(/^Selection removed · bridge/).waitFor();
     assert.match(await details.innerText(),/Path unknown/);
@@ -348,7 +358,14 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
     await button("Open · LINK · 2").waitFor();
     assert.match(await details.innerText(),/No copper path/);
     assert.doesNotMatch(await dialog.innerText(),/polygons omitted/);
-    await load('(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) '+poly+')');
+    const legacy=pair.replace("20260206","20240108").replace('(2 "B.Cu"','(31 "B.Cu"')
+      .replaceAll('(net "LINK")','(net 3 "LINK")');
+    await load(legacy+poly.slice(0,-1)+' (net 0 "") (net_name "LINK")))');
+    await dialog.getByText(/^Invalid .*Net name and code disagree/).waitFor();
+    assert.equal(await details.innerText(),"");
+    assert.doesNotMatch(await dialog.innerText(),/Open ·|polygons omitted/);
+    await shot("copper-conflict");
+    await load(artwork);
     await dialog.getByText("Copper polygons omitted · no supported copper").waitFor();
     assert.match(await report.innerText(),/0 assigned nets[\s\S]*Unassigned copper polygons omitted/);
     await shot("copper-artwork");
@@ -439,6 +456,32 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   await connected();
   await press("Escape");
   await closed(page.locator("#stage"));
+
+  if (checkFocus) {
+    const {ticket,circuit,layout}=generatedExample("divider");
+    const result=await generateBoard(ticket,circuit,layout);
+    assert.ok(result.ok);
+    const unavailable=result.snapshot.data.pcb.text.replace(/\)\s*$/,
+      '(segment (start 102 67) (end 104 67) (width 0.25) (layer "In3.Cu") (net 2)))');
+    await page.locator("#circuit-files").setInputFiles([circuit,Buffer.from(unavailable)].map((buffer,i)=>({
+      name:i?"divider.kicad_pcb":"divider.json",mimeType:"application/octet-stream",buffer,
+    })));
+    await page.locator("#summary").waitFor();
+    await trigger.click();
+    const message=dialog.getByText(/Project copper unavailable/);
+    await message.waitFor();
+    const restriction=dialog.locator(".status strong");
+    assert.equal(await restriction.innerText(),"Inspection only · no generation receipt");
+    await load(artwork);
+    await dialog.getByText("Copper polygons omitted · no supported copper").waitFor();
+    assert.match(await restriction.innerText(),/Copper polygons omitted/);
+    await button("Project PCB").click();
+    await message.waitFor();
+    assert.equal(await restriction.innerText(),"Inspection only · no generation receipt");
+    assert.doesNotMatch(await dialog.innerText(),/polygons omitted/);
+    await shot("copper-return");
+    await press("Escape");
+  }
 }
 
 async function checkProjectionLabels(page:Page, shot:(name:string)=>Promise<void>) {

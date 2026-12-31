@@ -54,7 +54,7 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
       <section class="details" aria-label="Connectivity"></section>
     </div>
     <div class="status" role="status">
-      <strong hidden>Inspection only · no generation receipt</strong>
+      <strong hidden></strong>
       <div class="report"><span></span><small></small></div>
     </div>
     <div class="popup" role="menu" hidden></div>`;
@@ -68,6 +68,7 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
   const list = get(".nets .stack"), details = get(".details"), controls = get(".scene .bar");
   const status = get(".status span"), note = get(".status small"), message = get(".stage p");
   const restriction = get(".status strong"), report = get(".status .report");
+  const inspectionOnly = "Inspection only · no generation receipt";
   const popup = get(".popup");
   let graph: Inspection | undefined, epoch = 0, selected = "", net = "", from = "", to = "", cut = "";
   let source: File | undefined;
@@ -308,7 +309,7 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
     message.textContent = empty ? (graph.omittedCopper?"Copper polygons omitted · no supported copper":"No supported copper")
       : "Show a copper layer to inspect the board";
     // Keep the omission in view even when the filename fills the scrollable report.
-    restriction.textContent = "Inspection only · no generation receipt"+(graph.omittedCopper?" · Copper polygons omitted":"");
+    restriction.textContent = inspectionOnly+(graph.omittedCopper?" · Copper polygons omitted":"");
     note.textContent = [...(removed?["Simulated cut on "+removed.net+" · source unchanged"]:[]),
       ...graph.warnings,"Same-net geometry only"].join(" · ");
     if (edit) {
@@ -425,6 +426,8 @@ export function openCopper(onProbe?: (item:Copper)=>void, project?:ProjectCopper
     report.scrollTop = 0;
     if (!reloading) {
       restriction.hidden = true;
+      restriction.textContent = inspectionOnly;
+      details.scrollTop = 0;
       report.removeAttribute("tabindex");
       source = file;
       graph = undefined;

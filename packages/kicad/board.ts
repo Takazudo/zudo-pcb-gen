@@ -57,13 +57,17 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
     names.add(name);
   }
   function net(node: Form) {
-    const item = one(node, "net");
-    if (!item) return "";
+    const item = one(node, "net"), stated = one(node, "net_name");
+    if (stated && stated.items.length !== 1) throw Error("Invalid net_name");
+    if (!item) {
+      if (stated && value(stated)) throw Error("Missing net assignment");
+      return "";
+    }
     const a = atomAt(item);
     const name = a.quoted ? a.value : codes.get(a.value) ?? (a.value === "0" ? "" : undefined);
     if (name === undefined || (!modern && a.quoted && !names.has(name))) throw Error("Unknown net");
-    const stated = item.items.length > 1 ? value(item, 1) : optional(node, "net_name");
-    if (stated !== undefined && stated !== name) throw Error("Net name and code disagree");
+    if (item.items.length > 2 || (item.items.length === 2 && value(item, 1) !== name) ||
+        (stated && value(stated) !== name)) throw Error("Net name and code disagree");
     if (name) names.add(name);
     return name;
   }

@@ -36,6 +36,24 @@ test("root graphics retain only distinct layer and assignment evidence, includin
   assert.deepEqual(modern.omittedPolygons.nets,["LOCAL"]);
 });
 
+test("every supplied polygon net name must agree with the assignment",async()=>{
+  for (const modern of [false,true]) {
+    const assigned = modern?'(net "007")':'(net 7 "007")';
+    const empty = modern?'(net "")':'(net 0 "")';
+    const board = await parse(graphic("F.Cu",assigned+' (net_name "007")')+
+      graphic("B.Cu",empty+' (net_name "")'),modern);
+    assert.deepEqual(board.omittedPolygons,{layers:["F.Cu","B.Cu"],nets:["007"],unassignedCopper:true});
+    for (const declaration of [empty+' (net_name "007")',assigned+' (net_name "")',
+      assigned+' (net_name "007") (net_name "007")',assigned+' (net_name "007" "OTHER")',
+      '(net_name "007")']) {
+      await assert.rejects(parse(graphic("F.Cu",declaration),modern),/net/i);
+    }
+  }
+  for (const declaration of ['(net 7 "WRONG") (net_name "007")','(net 7 "007" "WRONG")']) {
+    await assert.rejects(parse(graphic("F.Cu",declaration)),/net/i);
+  }
+});
+
 test("omitted copper validates assignments and layers without interpreting artwork vertices",async()=>{
   for (const net of ['(net "LOCAL")',"(net 8)",'(net 7 "WRONG")','(net 7) (net_name "WRONG")',
     "(net 7) (net 7)","(net)"]) {
