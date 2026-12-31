@@ -82,3 +82,46 @@ export async function touchInspector(page:Page, url:string) {
   await select("lower:chip:1");
   await checkInspector(page,821,"lower:chip:1 (monospace)");
 }
+
+// Measure before any locator click can scroll the target into view.
+export async function fineInspector(page:Page, url:string) {
+  const failures:string[]=[];
+  for (const width of [360,390,821,822]) {
+    await page.setViewportSize({width,height:width===360?800:900});
+    for (const [pad,segment] of [["upper:chip:2","west"],["lower:chip:1","east"]] as const) {
+      await page.goto(url);
+      await page.getByLabel("Board",{exact:true}).selectOption("instance:panel");
+      await page.locator('[data-pick="pad:front:front:'+pad+'"]').click();
+      await page.getByRole("button",{name:"Copper",exact:true}).click();
+      await page.getByText("Disconnected · 2 pad groups",{exact:true}).scrollIntoViewIfNeeded();
+      const start=page.getByRole("button",{name:"Start path",exact:true});
+      const contact=page.getByRole("button",{name:"board:front:segment:"+segment,exact:true});
+      async function check(action:typeof start, step:string, keyboard=false) {
+        const box=await action.evaluate(async el=>{
+          await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+          const r=el.getBoundingClientRect(), frame=el.parentElement!.getBoundingClientRect();
+          const x=r.left+r.width/2, y=r.top+r.height/2;
+          return {x,y,hit:el.contains(document.elementFromPoint(x,y)),focus:el.matches(":focus-visible"),
+            visible:r.left>=frame.left && r.right<=frame.right && r.top>=frame.top && r.bottom<=frame.bottom};
+        });
+        if (!box.visible || !box.hit || (keyboard && !box.focus)) failures.push(width+" "+segment+" "+step);
+        return box;
+      }
+      if (width>820) await check(start,"after status");
+      await start.evaluate(el=>el.scrollIntoView({block:"nearest",inline:"center"}));
+      const box=await check(start,"after scrolling Start path");
+      if (width>820) {
+        await page.mouse.click(box.x,box.y);
+        await page.getByRole("button",{name:"Clear path",exact:true}).waitFor();
+        await page.keyboard.press("Escape");
+        continue;
+      }
+      await start.focus();
+      await page.keyboard.press("Shift+Tab");
+      await check(contact,"Shift+Tab",true);
+      await page.keyboard.press("Tab");
+      await check(start,"Tab",true);
+    }
+  }
+  assert.deepEqual(failures,[]);
+}

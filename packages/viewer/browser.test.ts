@@ -1,5 +1,5 @@
 import { assemblyBrowser, occurrenceFocus, stackSample } from "./assembly.browser.ts";
-import { touchInspector } from "./touch.browser.ts";
+import { fineInspector, touchInspector } from "./touch.browser.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
@@ -78,7 +78,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "9263dd0e6eb6f611cb715e826babf851a2cbdcc8acb4ffef477005791bc1dffb");
+    "3217b09c10448f7320d4abc617f5895c2e620331fca57e78274a865dac9271ba");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -459,7 +459,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
     assert.equal(await selected(),upper);
   });
   await t.test("located assembly depth, pixel hits and occurrence isolation",()=>assemblyBrowser(page,base+"/embed",shots));
-  await t.test("Tab reveals the entire Start path button on a disconnected board",async()=>{
+  await t.test("Tab reveals the entire Start path button on a disconnected board",async focus=>{
     const {manifestBytes,resources}=twoBoard();
     const file="boards/front/board.json";
     const layout=JSON.parse(new TextDecoder().decode(resources.get(file)!));
@@ -490,6 +490,8 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
       await fine.getByRole("button",{name:"Clear path",exact:true}).waitFor();
       await fine.keyboard.press("Escape");
       assert.equal(await fine.locator(".zpg-viewer").getAttribute("data-selected"),"");
+      await focus.test("fine Inspector keeps path and contact actions visible after scrolling",
+        ()=>fineInspector(fine,base+"/"));
     } finally { await fine.close(); }
   });
   await t.test("touch controls and continuity actions fit the compact and wide Inspector",async()=>{

@@ -63,8 +63,13 @@
   }
   @media (pointer:fine) {
     @container (width > 820px) {
-      /* Keyboard scrolling can round down at a fractional Inspector edge. */
-      & aside[aria-label] button:focus-visible {scroll-margin-block:1px}
+      /* Scrolling can round down at a fractional Inspector edge, even before focus. */
+      & aside[aria-label] button {scroll-margin-block:1px}
+      /* Multiple pad groups add headings. Tighten paragraph gaps while the
+         19% Inspector column is near its minimum and contact labels wrap. */
+      & aside[aria-label]:has([data-object^="pad:"] + h2 + [data-object^="pad:"]) p {
+        margin-block:clamp(var(--gap), 19cqw - var(--inspector-min), 1em)
+      }
     }
   }
   @media (pointer:coarse) {
@@ -85,19 +90,29 @@
     & :is(.zpg-list,aside[aria-label]) {display:flex;align-items:center;gap:var(--gap);overflow:auto}
     & :is(.zpg-list,aside[aria-label])>* {flex:none;margin:0;max-width:13rem;max-height:5rem;overflow:auto}
     & :is(.zpg-list,aside[aria-label]) button {width:auto}
+    /* Snap whole items on touch and when tabbing through Copper contacts. */
+    & aside[aria-label] {--items:2}
+    @container (min-width:540px) {
+      & aside[aria-label] {--items:3}
+    }
+    @container (min-width:720px) {
+      & aside[aria-label] {--items:4}
+    }
     @media (pointer:coarse) {
-      /* Snap whole Inspector items into view, including after scrolling to continuity. */
       & aside[aria-label] {
-        --items:2;column-gap:var(--inset);padding-inline:var(--gap);
+        column-gap:var(--inset);padding-inline:var(--gap);
         scroll-padding-inline:var(--gap);scroll-snap-type:x mandatory
       }
-      @container (min-width:540px) {
-        & aside[aria-label] {--items:3}
-      }
-      @container (min-width:720px) {
-        & aside[aria-label] {--items:4}
-      }
       & aside[aria-label]>* {
+        flex-basis:calc((100% + var(--inset)) / var(--items) - var(--inset));max-width:none;scroll-snap-align:start
+      }
+    }
+    @media (pointer:fine) {
+      &[data-view=copper] aside[aria-label] {
+        column-gap:var(--inset);padding-inline:var(--gap);
+        scroll-padding-inline:var(--gap);scroll-snap-type:x mandatory
+      }
+      &[data-view=copper] aside[aria-label]>* {
         flex-basis:calc((100% + var(--inset)) / var(--items) - var(--inset));max-width:none;scroll-snap-align:start
       }
     }
