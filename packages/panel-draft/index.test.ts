@@ -51,6 +51,65 @@ test("six layers retain top-view XY, with artwork on the corresponding nominal s
   assert.deepEqual(edge.graphics[1]!.world![0], mm(11,20,31));
 });
 
+test("reversible 30 × 128.5 mm panel turns both faces once and leaves the decorative ring undrilled", () => {
+  const holes = [
+    { ...slot, id: "north", center: ["6","5"], size: ["6","2"], clockwise: 0 },
+    { ...slot, id: "south", center: ["21","122.5"], size: ["5","2"], clockwise: 90 },
+  ];
+  // Four filled trapezoids surround an empty diamond at (12,64).
+  const graphics = [
+    { ...art, id: "front", layer: "F.Cu", points: [["3","16"],["14","18"],["5","23"]] },
+    { ...art, id: "rear", layer: "B.Cu", points: [["19","87"],["27","89"],["24","96"],["18","92"]] },
+    { ...art, id: "ring-ne", layer: "F.SilkS", points: [["12","58"],["18","64"],["16","64"],["12","60"]] },
+    { ...art, id: "ring-nw", layer: "F.SilkS", points: [["6","64"],["12","58"],["12","60"],["8","64"]] },
+    { ...art, id: "ring-se", layer: "F.SilkS", points: [["18","64"],["12","70"],["12","68"],["16","64"]] },
+    { ...art, id: "ring-sw", layer: "F.SilkS", points: [["12","70"],["6","64"],["8","64"],["12","68"]] },
+  ];
+  // Half turn about Y through the panel midplane. Both X and Z reverse.
+  const pivot = ["15","0","0.8"];
+  const occurrences = [
+    { ...copy, id: "face-up", transform: { origin: pivot, translation: pivot } },
+    { ...copy, id: "rear-up", transform: { origin: pivot, translation: pivot, rotation: [[-1,0,0],[0,1,0],[0,0,-1]] } },
+  ];
+  const outline = { start: ["0","0"], end: ["30","128.5"] };
+  const draft = read({ outline, holes, graphics, occurrences });
+  const json = serializeDraft(draft);
+  const restored = parseDraft(json);
+  assert.equal(serializeDraft(restored), json);
+  assert.equal(serializeDraft(read({ outline, holes: holes.toReversed(), graphics: graphics.toReversed(),
+    occurrences: occurrences.toReversed() })), json);
+  assert.deepEqual(restored.outline, { start: mm(0,0), end: mm(30,128.5) });
+  assert.deepEqual(restored.holes.map(h => [h.id,h.kind,h.center]), [
+    ["north","slot",mm(6,5)], ["south","slot",mm(21,122.5)],
+  ]);
+  assert(!("parts" in restored || "nets" in restored));
+  const up = projectOccurrence(draft, "face-up"), rear = projectOccurrence(restored, "rear-up");
+  assert.deepEqual([up.id, rear.id], ["face-up","rear-up"]);
+  for (const panel of [up, rear]) {
+    const flipped = panel === rear;
+    const prefix = "panel:cover:" + panel.id;
+    assert.deepEqual(panel.holes.map(h => h.key), [prefix+":hole:north", prefix+":hole:south"]);
+    assert.deepEqual(panel.graphics.map(g => g.key), graphics.map(g => prefix+":graphic:"+g.id));
+    const ringX = flipped ? 18 : 12;
+    assert(!panel.holes.some(({ world }) => world!.center[0] === ringX*1e6 && world!.center[1] === 64e6));
+    for (const [i, { id, layer, points }] of graphics.entries()) {
+      const { local, world } = panel.graphics[i]!;
+      assert.equal(local.id, id);
+      assert.equal(local.layer, layer);
+      assert(!("net" in local));
+      assert.deepEqual(local.points, points.map(([x,y]) => mm(Number(x),Number(y))));
+      const z = layer === "B.Cu" ? 0 : 1.6;
+      assert.deepEqual(world, points.map(([x,y]) =>
+        mm(flipped ? 30-Number(x) : Number(x), Number(y), flipped ? 1.6-z : z)));
+    }
+  }
+  assert.deepEqual(up.holes.map(h => h.world!.majorAxis), [[1,0,0],[0,1,0]]);
+  assert.deepEqual(rear.holes.map(h => h.world), [
+    { center: mm(24,5,1.6), frontCenter: mm(24,5,0), majorAxis: [-1,0,0] },
+    { center: mm(9,122.5,1.6), frontCenter: mm(9,122.5,0), majorAxis: [0,1,0] },
+  ]);
+});
+
 test("repeated locations share local geometry and preserve distinct stable selection keys", () => {
   const draft = read({ holes: [slot,round], graphics: [art], occurrences: [copy, flat, upright, turned] });
   const a = projectOccurrence(draft, "turned"), b = projectOccurrence(draft, "edge");
