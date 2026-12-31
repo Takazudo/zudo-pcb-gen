@@ -964,6 +964,23 @@ async function checkPair(page:Page,shot:(name:string)=>Promise<void>,completedDi
   assert.doesNotMatch(await summary.innerText(),/Mismatch/);
   const cut=original.replace(/\(via \(at 125 81\)[^]*?\(uuid "[^"]+"\)\)/,"");
   assert.notEqual(cut,original);
+  if ([390,1440].includes(page.viewportSize()!.width)) {
+    // The front polygon spans the split OUT pads. A separate GND cut remains observable.
+    assert.ok(cut.includes('(net 2 "/OUT")'));
+    const bridge=cut.replace(/\)\s*$/, `(gr_poly (pts (xy 124.8 71) (xy 125.2 71)
+      (xy 125.2 87) (xy 124.8 87)) (stroke (width 0) (type solid)) (fill solid) (layer "F.Cu") (net 2)))`);
+    const mixed=bridge.replace(/\(segment \(start 134\.5 71\)[^]*?\(uuid "[^"]+"\)\)/,"");
+    assert.notEqual(mixed,bridge);
+    await open(circuit,mixed);
+    assert.match(await summary.innerText(),/Incomplete geometry/);
+    assert.doesNotMatch(await summary.innerText(),/Open |Connected in model/);
+    await click("Checks");
+    const report=await l("#checks").innerText();
+    assert.match(report,/Open \/GND · 2 pad groups[\s\S]*Incomplete geometry[\s\S]*Assigned copper polygons omitted/);
+    assert.doesNotMatch(report,/\/OUT · 2 pad groups|Connected in model/);
+    await shot("paired-omission");
+    await click("Board");
+  }
   await open(circuit,cut);
   assert.match(await summary.innerText(),/Open \/OUT · 2 pad groups/);
   await click("Copper inspector");
