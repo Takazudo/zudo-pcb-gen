@@ -139,6 +139,9 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
     limited.add(net);
     warnings.add(reason);
   }
+  const polygons = board.omittedPolygons;
+  for (const name of polygons.nets) omit(name,"Assigned copper polygons omitted");
+  if (polygons.unassignedCopper) warnings.add("Unassigned copper polygons omitted");
   function add(item: Omit<Copper,"id">) {
     if (!item.layers.length || item.layers.some(l=>!layers.includes(l)))
       throw Error("Unknown copper layer");
@@ -236,6 +239,7 @@ export function inspectCopper(board: Board, diagnostics: readonly Diagnostic[] =
     return [...nets.values()].filter(n=>n.name.toLowerCase().includes(term) ||
       n.pads.some(p=>(p.ref+"."+p.pin+" "+p.value).toLowerCase().includes(term)));
   }
-  return { items,layers,nets,search,warnings:[...warnings],limited };
+  return { items,layers,nets,search,warnings:[...warnings],limited,
+    omittedCopper:polygons.unassignedCopper || polygons.nets.length>0 };
 }
 export type Inspection = ReturnType<typeof inspectCopper>;

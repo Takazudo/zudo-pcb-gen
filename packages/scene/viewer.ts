@@ -158,6 +158,39 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
   await page.getByText(/40 × 24 × 2 mm/).waitFor();
   assert.ok(await painted()>1000,"first board must be visible after empty-stage keyboard pan");
 
+  const panel=(body:string)=>Buffer.from(`(kicad_pcb (version 20240108) (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "B.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
+    (gr_rect (start 0 0) (end 24 16) (layer "Edge.Cuts")) ${body})`);
+  const status=page.locator("#stage [role=status]");
+  await load(panel(["B.Cu","F.Mask","B.SilkS"].map(layer=>
+    `(gr_poly (pts (xy 1 1) (xy 4 2) (xy 3 6)) (fill solid) (layer "${layer}"))`).join("")));
+  await status.getByText(/Board polygons omitted · B.Cu, F.Mask, B.SilkS/).waitFor();
+  await shot("scene-artwork");
+  await load(Buffer.from("interrupted"));
+  await page.getByText(/Stale · Invalid/).waitFor();
+  assert.match(await status.innerText(),/Board polygons omitted/);
+  const contact=(attrs:string)=>panel(`(footprint "Lab:Contact" (layer "F.Cu") (at 12 8)
+    (property "Reference" "J7") ${attrs}
+    (pad "8" thru_hole circle (at 0 0) (size 5 5) (drill 2.4) (layers "*.Cu" "*.Mask")))`);
+  await load(contact("(attr exclude_from_pos_files exclude_from_bom)"));
+  await page.getByText(/1 drills/).waitFor();
+  assert.doesNotMatch(await status.innerText(),/Stale|polygons omitted|Missing models/);
+  const centre=()=>canvas.evaluate(element=>{
+    const c=element as HTMLCanvasElement;
+    return [...c.getContext("2d")!.getImageData(c.width/2,c.height/2,1,1).data];
+  });
+  for (const side of ["Front","Rear"]) {
+    await click(side);
+    assert.equal((await centre())[3],0,side+" bore must be clear");
+    await shot("scene-bare-"+side);
+  }
+  await load(contact(""));
+  await page.getByText(/Missing models · amber placeholders/).waitFor();
+  await click("Front");
+  const [red,,blue,alpha]=await centre();
+  assert.ok(alpha!>0 && red!>blue!,"ordinary component retains amber fallback");
+  await shot("scene-ordinary");
+
   const curved=fixture.toString().split(" (gr_rect")[0]+`
     (gr_line (start 10 20) (end 50 20) (layer "Edge.Cuts"))
     (gr_arc (start 50 44) (mid 62 32) (end 50 20) (layer "Edge.Cuts"))

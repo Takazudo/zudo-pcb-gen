@@ -303,8 +303,59 @@ async function checkCopper(page:Page, shot:(name:string)=>Promise<void>) {
   const load = (board:string)=>dialog.locator('input[type="file"]').setInputFiles({
     name:"linked.kicad_pcb",mimeType:"text/plain",buffer:Buffer.from(board),
   });
+  if (checkFocus) {
+    const poly = '(gr_poly (pts (xy 2 3) (xy 9 3) (xy 9 5) (xy 2 5)) (fill solid) (layer "F.Cu"))';
+    const pair = `(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+      (net "LINK") (footprint "Lab:Pair" (property "Reference" "J5") (layer "F.Cu") (at 2 4)
+        (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (net "LINK"))
+        (pad "2" smd rect (at 7 0) (size 2 2) (layers "F.Cu") (net "LINK")))`;
+    const chooser=page.waitForEvent("filechooser");
+    await button("Open PCB").click();
+    await (await chooser).setFiles({name:"bridge".repeat(32)+".kicad_pcb",mimeType:"text/plain",
+      buffer:Buffer.from(pair+poly.slice(0,-1)+' (net "LINK")))')});
+    await button("Partial · LINK · 2").waitFor();
+    assert.match(await details.innerText(),/Incomplete geometry[\s\S]*Path unknown/);
+    assert.doesNotMatch(await details.innerText(),/Open ·|Connected in model|No copper path/);
+    assert.match(await dialog.locator(".status strong").innerText(),/Inspection only.*Copper polygons omitted/);
+    assert.equal(await button("Route from pad").count(),0);
+    await shot("copper-bridge");
+    const report=dialog.locator(".report");
+    await report.focus();
+    await press("End");
+    await page.waitForFunction(()=>{
+      const report=document.querySelector(".copper .report")!;
+      return report.scrollTop+report.clientHeight>=report.scrollHeight-1;
+    });
+    assert.ok(await focused(report));
+    assert.match(await report.innerText(),/Assigned copper polygons omitted/);
+    await dialog.getByRole("searchbox").fill("J5.2");
+    await press("Enter");
+    assert.match(await svg.locator("[data-selected] title").textContent()??"",/J5\.2/);
+    await page.evaluate(()=>{
+      const read=File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer=function(){
+        File.prototype.arrayBuffer=read;
+        return Promise.reject(Error("Interrupted read"));
+      };
+    });
+    await button("Refresh").click();
+    await dialog.getByText(/^Stale/).waitFor();
+    assert.match(await report.innerText(),/Assigned copper polygons omitted/);
+    await button("Refresh").click();
+    await dialog.getByText(/^Selection removed · bridge/).waitFor();
+    assert.match(await details.innerText(),/Path unknown/);
+    await load(pair+")");
+    await button("Open · LINK · 2").waitFor();
+    assert.match(await details.innerText(),/No copper path/);
+    assert.doesNotMatch(await dialog.innerText(),/polygons omitted/);
+    await load('(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) '+poly+')');
+    await dialog.getByText("Copper polygons omitted · no supported copper").waitFor();
+    assert.match(await report.innerText(),/0 assigned nets[\s\S]*Unassigned copper polygons omitted/);
+    await shot("copper-artwork");
+  }
   await load("incomplete");
   await dialog.getByText(/^Invalid/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/polygons omitted/);
   assert.equal(await svg.locator("g").count(),0);
   await load(`(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal))
     (net 1 "OTHER") (footprint "Test:Input" (property "Reference" "J1") (at 1 1) (layer "F.Cu")
