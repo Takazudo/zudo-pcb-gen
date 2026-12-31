@@ -150,6 +150,7 @@ test("logical-only work has no complete board inventory", async () => {
   resources.set(key, encode(circuit));
   const project = await readProject(encode(manifest), resources);
   const snapshot = await compileProject(project);
+  assert.equal(snapshot.data.boards.length, 0);
   assert.equal(snapshot.data.logicalOnly?.length, 1);
   assert.ok(snapshot.data.view.diagnostics.some(d => d.category === "assignment"));
   await assert.rejects(complete(project, metadata(snapshot)), /expected a physical design/);

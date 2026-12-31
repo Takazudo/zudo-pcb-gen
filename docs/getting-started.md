@@ -115,8 +115,9 @@ prior and next directories before choosing which copy to keep.
 The installed `zpg` supports `validate`, `dev` and `build`. **KiCad project
 export is unavailable.** Validation checks the declared inputs and reports
 board correspondence, connectivity groups and incomplete work. Both valid
-and incomplete projects exit 0 in normal mode. An unknown command prints
-usage and exits 1. No command runs native checks.
+and incomplete projects exit 0 in normal mode. An unknown command exits 1.
+Without `--json` it prints usage. With `--json` it returns an invalid
+report. No command runs native checks.
 
 `dev` serves a portable view. `build` puts six files in `dist` alongside
 `assets.json` — `index.html`, `offline.html`, `mount.js`, `viewer.css`,
