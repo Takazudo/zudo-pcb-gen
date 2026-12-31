@@ -119,7 +119,8 @@ function continuity(circuit:Circuit,name?:string) {
   const {graph,unavailable}=circuit;
   if (!graph) return "Unavailable · "+unavailable;
   const groups=name ? [graph.nets.get(name)] : [...graph.nets.values()];
-  const split=groups.filter(n=>n && n.groups.length>1).map(n=>n!.name+" · "+n!.groups.length+" pad groups");
+  const split=groups.filter(n=>n && !graph.limited.has(n.name) && n.groups.length>1)
+    .map(n=>n!.name+" · "+n!.groups.length+" pad groups");
   const limited=groups.some(n=>!n || graph.limited.has(n.name) || n.pads.length<2);
   return [split.length?"Open "+split.join(", "):"",limited?"Incomplete geometry or fewer than two pads":""]
     .filter(Boolean).join(" · ") || (groups.length?"Connected in model":"Unknown");

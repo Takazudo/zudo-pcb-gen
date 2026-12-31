@@ -5,6 +5,11 @@ single explicitly opened board. Model strings are opaque keys in a caller-owned
 map of approved local box envelopes. No filesystem lookup, URL fetch, library
 expansion, native CAD decoding or path normalization occurs. Missing models get
 translucent amber 1.2 × 0.8 × 0.6 mm placeholders. Bare mounting holes without models stay bare.
+Alongside NPTH-only footprints, this covers a single unassigned, centered
+circular plated pad with a smaller concentric round bore and copper on both
+sides when the footprint excludes both BOM and position-file output. This
+keeps the drill, copper and mask openings. Explicit models and their visibility
+flags take precedence. Names and reference prefixes play no part in this rule.
 
 ## Coordinates and limits
 
@@ -37,7 +42,10 @@ Occlusion uses painter ordering. Body seating, nominal thickness, finishes, pad 
 and mask openings are illustrative. Only outer copper, stored fills, through
 vias and board-level line silk are shown. No mask expansion, silk text,
 footprint graphics or internal stack reconstruction. Arc tracks use two
-chords. This preview cannot establish assembly clearance or fabrication safety.
+chords. The status lists copper, mask and silkscreen layers with omitted
+board-level `gr_poly` artwork. These graphics remain in the original source.
+Edge.Cuts polygons still define stock and cutouts. This preview cannot
+establish assembly clearance or fabrication safety.
 
 ## Inspect a board
 

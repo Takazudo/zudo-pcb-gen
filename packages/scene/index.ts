@@ -47,6 +47,21 @@ function body(box:Box,fp:Board["footprints"][number],model:Form|undefined,thickn
   return {ref:fp.ref, anchor:xy(fp.anchor), side, vertices, fallback:!model};
 }
 
+function barePlatedHole(source:Form, fp:Board["footprints"][number]) {
+  const [pad] = fp.pads;
+  if (fp.pads.length!==1 || !pad || pad.type!=="thru_hole" || pad.net ||
+      pad.shape!=="circle" || pad.width!==pad.height || pad.local.x || pad.local.y) return false;
+  const {drill,layers} = pad;
+  if (!drill || drill.width!==drill.height || drill.width>=pad.width ||
+      drill.offset?.x || drill.offset?.y ||
+      !(layers.includes("*.Cu") || (layers.includes("F.Cu") && layers.includes("B.Cu")))) return false;
+  const attrs = one(source,"attr");
+  const raw = need(source,"pad");
+  return !!attrs && ["exclude_from_bom","exclude_from_pos_files"].every(flag=>
+    attrs.items.some(item=>"value" in item && !item.quoted && item.value===flag)) &&
+    !one(raw,"padstack") && value(need(raw,"drill"))!=="oval";
+}
+
 export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   const parsed = await importProject(request(projectId("scene"),0,0),"board",new Map([["board.kicad_pcb",bytes]]));
   if (!parsed.ok) throw Error("Invalid or unsupported KiCad board");
@@ -75,6 +90,8 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   if (!board.thickness) warnings.add("Thickness assumed");
   if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
   if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
+  const omitted = board.omittedPolygons.layers;
+  if (omitted.length) warnings.add("Board polygons omitted · "+omitted.join(", "));
   const sides = [1,-1] as const;
   board.footprints.forEach((fp,index)=>{
     const sources = children(footprints[index]!,"model").filter(n=>{
@@ -94,7 +111,8 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
       }
     };
     if (sources.length) sources.forEach(add);
-    else if (!fp.models.length && fp.pads.some(p=>p.type!=="np_thru_hole")) add();
+    else if (!fp.models.length && fp.pads.some(p=>p.type!=="np_thru_hole") &&
+      !barePlatedHole(footprints[index]!,fp)) add();
     for (const p of fp.pads) {
       if (!["circle","oval","rect","roundrect"].includes(p.shape)) warnings.add("Complex pads simplified");
       const angle = mm(p.angle);

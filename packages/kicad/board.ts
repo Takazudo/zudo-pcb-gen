@@ -57,13 +57,17 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
     names.add(name);
   }
   function net(node: Form) {
-    const item = one(node, "net");
-    if (!item) return "";
+    const item = one(node, "net"), stated = one(node, "net_name");
+    if (stated && stated.items.length !== 1) throw Error("Invalid net_name");
+    if (!item) {
+      if (stated && value(stated)) throw Error("Missing net assignment");
+      return "";
+    }
     const a = atomAt(item);
     const name = a.quoted ? a.value : codes.get(a.value) ?? (a.value === "0" ? "" : undefined);
     if (name === undefined || (!modern && a.quoted && !names.has(name))) throw Error("Unknown net");
-    const stated = item.items.length > 1 ? value(item, 1) : optional(node, "net_name");
-    if (stated !== undefined && stated !== name) throw Error("Net name and code disagree");
+    if (item.items.length > 2 || (item.items.length === 2 && value(item, 1) !== name) ||
+        (stated && value(stated) !== name)) throw Error("Net name and code disagree");
     if (name) names.add(name);
     return name;
   }
@@ -108,9 +112,27 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
   const outlines = children(root).filter(n => n.tag.startsWith("gr_") && optional(n, "layer") === "Edge.Cuts")
     .map(n => ({ ...identity(n), kind: n.tag, points: n.tag === "gr_poly" ? points(n) :
       children(n).filter(p => ["start", "mid", "end", "center"].includes(p.tag)).map(xy) }));
+  // Retain evidence of omitted graphics without projecting vertices or contacts.
+  // Bound distinct assignments independently of polygon count and vertex count.
+  const copper = new Set(stack.map(layer => layer.name).filter(name => name.endsWith(".Cu")));
+  const omittedLayers = new Set<string>(), omittedNets = new Set<string>();
+  let unassignedCopper = false;
+  for (const polygon of children(root, "gr_poly")) {
+    const layer = field(polygon, "layer");
+    if (layer.endsWith(".Cu")) {
+      if (!copper.has(layer)) throw Error("Unknown polygon copper layer");
+      const name = net(polygon);
+      if (name) omittedNets.add(name);
+      else unassignedCopper = true;
+      if (omittedNets.size > 20_000) throw Error("Too many polygon net assignments");
+    } else if (!["F.Mask", "B.Mask", "F.SilkS", "B.SilkS"].includes(layer)) continue;
+    omittedLayers.add(layer);
+    if (omittedLayers.size > 64 + 4) throw Error("Too many polygon layers");
+  }
+  const omittedPolygons = { layers: [...omittedLayers], nets: [...omittedNets], unassignedCopper };
   const general = one(root, "general");
   const thickness = general && optional(general, "thickness");
   return { stack, thickness: thickness ? positive(thickness) : null, nets: [...names].filter(Boolean),
-    footprints, traces, vias, zones, outlines };
+    footprints, traces, vias, zones, outlines, omittedPolygons };
 }
 export type Board = ReturnType<typeof board>;

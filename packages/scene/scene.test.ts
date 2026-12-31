@@ -165,3 +165,70 @@ test("tiny circles and semicircles respect the 15 degree step across the acos bo
     }
   }
 });
+
+const panel = (inside:string) => `(kicad_pcb (version 20240108) (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal)
+    (36 "B.SilkS" user) (37 "F.SilkS" user) (38 "B.Mask" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
+  (net 0 "") (net 4 "A")
+  (gr_poly (pts (xy 0 0) (xy 24 0) (xy 24 16) (xy 0 16)) (layer "Edge.Cuts"))
+  (gr_rect (start 1 1) (end 2 2) (layer "Edge.Cuts")) ${inside})`;
+
+test("only omitted root polygons contribute artwork notices, preserving contours, line silk and stored fills",async()=>{
+  const silk = '(gr_line (start 3 3) (end 9 3) (stroke (width 0.2) (type solid)) (layer "B.SilkS"))';
+  const fill = '(zone (net 4) (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts (xy 4 5) (xy 5 7) (xy 8 5))))';
+  const plain = await read(panel(silk+fill));
+  assert.deepEqual(plain.warnings,["Stored zone fills only · freshness unknown"]);
+  assert.equal(plain.cutouts.length,1);
+  assert.equal(plain.silk[0]?.side,-1);
+  for (const layers of [["F.Mask"],["B.SilkS"],["B.Cu","F.Cu","In1.Cu","F.Mask","B.Mask","F.SilkS","B.SilkS"]]) {
+    const art = layers.map(layer=>`(gr_poly (pts (xy 6 5) (xy 7 6) (xy 6 7)) (fill solid) (layer "${layer}"))`).join("");
+    const scene = await read(panel(silk+fill+art.repeat(3)));
+    assert.deepEqual(scene.warnings,[...plain.warnings,"Board polygons omitted · "+layers.join(", ")]);
+    assert.notEqual(scene.zones[0]!.origin.hash,plain.zones[0]!.origin.hash);
+    assert.deepEqual(scene.zones[0]!.fills,plain.zones[0]!.fills);
+    for (const field of ["outline","cutouts","silk","pads","traces"] as const)
+      assert.deepEqual(scene[field],plain[field]);
+  }
+});
+
+const land = '(pad "8" thru_hole circle (at 0 0) (size 5 5) (drill 2.4) (layers "*.Cu" "*.Mask"))';
+const exclusions = "(attr exclude_from_pos_files exclude_from_bom)";
+const anchor = panel(`(footprint "Lab:Contact" (layer "B.Cu") (at 12 8)
+  (property "Reference" "J7") ${exclusions} ${land})`);
+
+test("bare plated hole keeps its annulus, mask and bore on both sides",async()=>{
+  const scene = await read(anchor);
+  assert.deepEqual(scene.models,[]);
+  assert.deepEqual(scene.warnings,[]);
+  assert.deepEqual(scene.holes,[[12,8,2.4,2.4,0]]);
+  assert.deepEqual(scene.pads,[1,-1].map(side=>({shape:"circle",net:"",side,open:true,size:[12,8,5,5,0]})));
+  const npth = await read(anchor.replace("thru_hole","np_thru_hole").replace(exclusions,""));
+  assert.equal(npth.models.length,0);
+  assert.equal(npth.pads.length,0);
+  assert.deepEqual(npth.holes,scene.holes);
+});
+
+test("ordinary or ambiguous footprints still need a body, regardless of reference or footprint name",async()=>{
+  for (const [before,after] of [
+    [exclusions,""],[exclusions,"(attr exclude_from_pos_files)"],[exclusions,"(attr exclude_from_bom)"],
+    ["(size 5 5)",'(size 5 5) (net 4 "A")'],["(at 0 0)","(at 0 0.1)"],
+    ["(drill 2.4)","(drill 2.4 (offset 0.1 0))"],[land,land+land.replace("0 0","6 0")],
+    [land,'(pad "8" smd circle (at 0 0) (size 5 5) (layers "B.Cu"))'],
+    ["(drill 2.4)",""],["drill 2.4","drill 5"],["drill 2.4","drill oval 1 2"],
+    ["*.Cu","B.Cu"],["circle","oval"],["size 5 5","size 5 4"],
+  ] as const) {
+    const scene = await read(anchor.replace(before,after).replace("J7","H1").replace("Lab:Contact","Lab:Mount"));
+    assert.deepEqual(scene.models.map(m=>m.fallback),[true],before+" → "+after);
+    assert.deepEqual(scene.warnings,["Missing models · amber placeholders"]);
+  }
+});
+
+test("explicit, missing and hidden models take precedence over plated hole inference",async()=>{
+  const source = anchor.replace(land,land+' (model "bushing.step")');
+  assert.deepEqual((await read(source)).models.map(m=>m.fallback),[true]);
+  const supplied = await read(source,new Map([["bushing.step",[{min:[0,0,0],max:[1,2,3]}]]]));
+  assert.deepEqual(supplied.models.map(m=>m.fallback),[false]);
+  const hidden = await read(source.replace('"bushing.step"','"bushing.step" (hide yes)'));
+  assert.deepEqual(hidden.models,[]);
+  assert.deepEqual(hidden.warnings,[]);
+});

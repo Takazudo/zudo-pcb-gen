@@ -41,6 +41,12 @@ if (bus && bus.pads.length >= 2) {
   rings. It cannot refill, check freshness or reconstruct copper cut by holes
   elsewhere in the board. Omitted geometry can leave incomplete nets. Consult
   warnings and limited before interpreting a result.
+- Root board polygons (`gr_poly`) on copper layers are excluded from contacts,
+  drawing and path calculations. An assigned polygon puts its net in
+  `limited` even if it has no other objects. Partial nets show the groups
+  found in supported geometry. A missing path on such a net is inconclusive.
+  Unassigned polygons produce a board warning even on an empty graph.
+  Mask, silk and Edge.Cuts polygons do not limit electrical results.
 - Path estimates sum full centreline lengths of included tracks and arcs.
   Plane and barrel travel are excluded. Overlaps can skip objects. This
   estimate is unsuitable for length matching. There is no cross-net short,

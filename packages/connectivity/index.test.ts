@@ -167,3 +167,47 @@ test("a net stays discoverable when corner checks exclude all of its assigned co
   assert.equal(graph.items.length,0);
   assert.equal(graph.search("bus")[0]?.name,"BUS");
 });
+
+const artwork = (layer:string,assignment="") =>
+  `(gr_poly (pts (xy 0 -1) (xy 7 -1) (xy 7 1) (xy 0 1)) (stroke (width 0) (type solid))
+    (fill solid) (layer "${layer}") ${assignment})`;
+
+test("a polygon bridge limits only its assigned net without adding a contact or hiding supported paths",async()=>{
+  const pair = fp(pad(0)+pad(7,"F.Cu",2));
+  const other = fp((pad(0,"B.Cu")+pad(7,"B.Cu",2)).replaceAll("net 1","net 2"))+line("0 0","7 0","B.Cu",2);
+  const bare = inspectCopper(await read(pair+other));
+  assert.equal(bare.nets.get("BUS")!.groups.length,2);
+  assert.equal(bare.limited.size,0);
+  assert.deepEqual(bare.warnings,[]);
+  for (const layer of ["F.Cu","B.Cu","In2.Cu"]) {
+    const graph = inspectCopper(await read(pair+other+artwork(layer,"(net 1)").repeat(2)));
+    assert.deepEqual(graph.limited,new Set(["BUS"]));
+    assert.deepEqual(graph.warnings,["Assigned copper polygons omitted"]);
+    assert.deepEqual(graph.items,bare.items);
+    assert.equal(graph.nets.get("OTHER")!.groups.length,1);
+    const bus = graph.search("BUS")[0]!;
+    assert.equal(bus.groups.length,2);
+    assert.equal(bus.path(bus.pads[0]!.id,bus.pads[1]!.id),undefined);
+  }
+  const stored = zone(ring([[-1,-1],[8,-1],[8,1],[-1,1]]));
+  const mixed = inspectCopper(await read(pair+stored+artwork("F.Cu","(net 1)")));
+  assert.equal(mixed.nets.get("BUS")!.groups.length,1);
+  assert.ok(mixed.limited.has("BUS"));
+  assert.ok(mixed.warnings.some(w=>w.includes("freshness unknown")));
+});
+
+test("graphic-only copper is disclosed with or without a net and non-copper graphics leave the graph alone",async()=>{
+  const empty = inspectCopper(await read(artwork("B.Cu")+artwork("F.Cu","(net 0)")));
+  assert.equal(empty.items.length,0);
+  assert.equal(empty.nets.size,0);
+  assert.equal(empty.limited.size,0);
+  assert.deepEqual(empty.warnings,["Unassigned copper polygons omitted"]);
+  const assigned = inspectCopper(await read(artwork("In1.Cu","(net 1)")));
+  assert.ok(assigned.limited.has("BUS"));
+  assert.deepEqual(assigned.search("bus")[0]!.items,[]);
+  for (const layer of ["F.Mask","B.Mask","F.SilkS","B.SilkS","Edge.Cuts"]) {
+    const graph = inspectCopper(await read(artwork(layer)));
+    assert.equal(graph.omittedCopper,false);
+    assert.deepEqual(graph.warnings,[]);
+  }
+});
