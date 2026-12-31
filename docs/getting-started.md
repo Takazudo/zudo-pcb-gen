@@ -110,6 +110,33 @@ output aside first. Serialize builds in a project. A forced process kill
 during a swap may leave a .zpg-build-* recovery directory. Inspect its
 prior and next directories before choosing which copy to keep.
 
+## What the installed CLI produces today
+
+The installed `zpg` supports `validate`, `dev` and `build`. **KiCad project
+export is unavailable.** Validation checks the declared inputs and reports
+board correspondence, connectivity groups and incomplete work. Both valid
+and incomplete projects exit 0 in normal mode. An unknown command exits 1.
+Without `--json` it prints usage. With `--json` it returns an invalid
+report. No command runs native checks.
+
+`dev` serves a portable view. `build` puts six files in `dist` alongside
+`assets.json` — `index.html`, `offline.html`, `mount.js`, `viewer.css`,
+`view.json` and `LICENSE.zfb.txt`. The revision identifies the author input
+snapshot. The asset hashes cover the viewer files. Neither supplies the
+private generator receipt that binds a board's projected circuit, compiled
+resources, project selection and resolved layout to its PCB hash.
+
+A future writer would need separate authorization and independent review.
+It would need to recheck the exact current author inputs, protect source
+files and installed resources, and commit a complete set to a genuinely
+new target with interruption recovery. Replacing an owned site in `dist`
+doesn't establish those guarantees. Each design would need its own PCB,
+schematic, project, symbol library, both library tables and all referenced
+footprint modules, even when filenames repeat across designs. Updates would
+also require immutable lineage from the independently retained last accepted
+receipt, matching prior circuit and layout, and verification of the actual
+prior PCB bytes. A successful viewer build cannot establish board readiness.
+
 ## Repeat the package checks
 
 From the checkout, set CHROME_BIN to the actual executable. The root
