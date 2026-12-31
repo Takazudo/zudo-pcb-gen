@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { chromium, webkit } from "playwright-core";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +48,13 @@ function install() {
   }
   writeFileSync(join(scratch, "package.json"), '{"private":true}');
   run(scratch, "npm", ["install", "--offline", "--ignore-scripts", join(pack, names[0])]);
+  function frozenInstall(dir) {
+    const lock = join(dir, "package-lock.json");
+    const before = hash(readFileSync(lock));
+    run(dir, "npm", ["ci", "--offline", "--ignore-scripts"]);
+    assert.equal(hash(readFileSync(lock)), before);
+  }
+  frozenInstall(scratch);
   init("demo");
   init("demo", 1);
   mkdirSync(join(scratch, "empty"));
@@ -59,10 +68,24 @@ function install() {
   assert.equal(readFileSync(join(scratch, "file"), "utf8"), "keep");
   init("stack", 0, "--two-board");
   run(demo, "npm", ["install", "--offline", "--ignore-scripts"]);
-  run(demo, "npm", ["ci", "--offline", "--ignore-scripts"]);
-  const lock = Object.values(json("package-lock.json").packages).slice(1);
-  assert.equal(lock.length, 2);
-  for (const entry of lock) assert.match(entry.resolved, /^file:.*\.tgz$/);
+  frozenInstall(demo);
+  for (const [dir, archives] of [[scratch, names.slice(0, 1)], [demo, names.slice(1)]]) {
+    const bytes = readFileSync(join(dir, "package-lock.json"));
+    const entries = Object.values(JSON.parse(bytes).packages).slice(1);
+    assert.equal(entries.length, archives.length);
+    for (const archive of archives) {
+      const entry = entries.find(e => e.resolved?.startsWith("file:") && e.resolved.endsWith("/" + archive));
+      const integrity = createHash("sha512").update(readFileSync(join(pack, archive))).digest("base64");
+      assert.equal(entry?.integrity, "sha512-" + integrity);
+    }
+    console.log(dir === demo ? "demo lock" : "initializer lock", hash(bytes));
+  }
+  const before = readdirSync(demo, { recursive: true }).sort();
+  const invalid = spawnSync(cli, ["unknown"], { cwd: demo, env, encoding: "utf8", timeout: 30000 });
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.equal(invalid.stderr.trim(), "Usage: zpg validate [--json] [--strict] | dev [--port PORT] | build");
+  assert.deepEqual(readdirSync(demo, { recursive: true }).sort(), before);
   const inventory = readdirSync(path("node_modules/@takazudo/zudo-pcb-gen"), { recursive: true });
   assert.ok(inventory.every(name => !/\.ts$|fixtures|\.test\.|examples|browser\.mjs/.test(name)));
   assert.equal(readdirSync(path("schemas")).length, 4);
@@ -136,9 +159,49 @@ function partialProject() {
   return { file, partial, complete, manifest, view };
 }
 
+// Intercept the installed static page in isolation. Only exact, versioned
+// viewer requests can receive bytes. Never forward an unexpected URL.
+async function viewerRequests(assets) {
+  const useWebkit = process.env.VIEWER_WEBKIT === "1";
+  const browser = await (useWebkit ? webkit : chromium).launch({
+    executablePath: useWebkit ? process.env.WEBKIT_BIN : process.env.CHROME_BIN,
+  });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const base = "http://127.0.0.1/site/";
+    const allowed = new Map([[base, "index.html"]]);
+    for (const name of ["mount.js", "viewer.css", "view.json"])
+      allowed.set(base + name + "?v=" + assets[name].sha256, name);
+    const seen = [];
+    await page.route("**/*", route => {
+      const request = route.request();
+      const name = allowed.get(request.url());
+      if (!name || request.method() !== "GET" || request.postDataBuffer() !== null) {
+        seen.push("unexpected");
+        return route.abort();
+      }
+      seen.push(name);
+      return route.fulfill({ path: path("dist/" + name) });
+    });
+    await page.goto(base, { timeout: 10000 });
+    await page.locator("svg").first().waitFor({ timeout: 6500 });
+    assert.deepEqual(seen.sort(), [...allowed.values()].sort());
+    console.log("PASS static GET", seen.join(", "));
+  } finally {
+    await browser.close();
+  }
+}
+
 async function checks() {
   const original = [circuit, layout, "zpg.json"].map(read);
   const result = validate(0, "--strict");
+  assert.equal(result.status, "valid");
+  assert.deepEqual(result, validate());
+  assert.deepEqual(result.inputs, [
+    { source: "manifest", file: "zpg.json", hash: hash(original[2]) },
+    { source: "circuit:divider", file: circuit, hash: hash(original[0]) },
+    { source: "board:front", file: layout, hash: hash(original[1]) },
+  ]);
   assert.equal(result.native, "not-run");
   assert.equal(result.boards[0].correspondence, "matched");
   assert.deepEqual(counts(result), { IN: 1, OUT: 1, GND: 1 });
@@ -151,7 +214,18 @@ async function checks() {
   const notice = readFileSync(join(viewer, "LICENSE.zfb.txt"), "utf8");
   const { assets } = JSON.parse(baseline);
   assert.deepEqual(readdirSync(path("dist")).sort(), [...Object.keys(assets), "assets.json"].sort());
-  assert.equal(Object.keys(assets).length, 6);
+  assert.deepEqual(Object.keys(assets).sort(),
+    ["LICENSE.zfb.txt", "index.html", "mount.js", "offline.html", "view.json", "viewer.css"]);
+  assert.deepEqual(JSON.parse(baseline), {
+    version: 1, generator: "@takazudo/zudo-pcb-gen@0.0.0", revision: result.revision, assets,
+  });
+  for (const name of [...Object.keys(assets), "assets.json"]) {
+    const payload = read("dist/" + name);
+    assert.ok(!/kicad_(pcb|sch|pro|sym|mod|symbol_lib)|fp-lib-table|sym-lib-table|\.pretty\/|\b(receipt|outputHash|optionsHash|previousRevision)\b|boards\/front\/board\.json/i.test(payload),
+      "unexpected private payload in " + name);
+    assert.ok(original.every(source => !payload.includes(source)));
+  }
+  await viewerRequests(assets);
   for (const [key, record] of Object.entries(assets)) {
     const text = read("dist/" + key);
     assert.deepEqual(record, { bytes: Buffer.byteLength(text), sha256: hash(text) });
