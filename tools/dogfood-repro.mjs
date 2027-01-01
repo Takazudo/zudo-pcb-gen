@@ -1,0 +1,108 @@
+// Records the current behavior behind the open consumer findings #82 to #86.
+// A reproduced finding is a result, not a failure. Only a broken run exits 1.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { cautions, changed, mistakes, named, separateBoards, supplyNames } from "../packages/project/dogfood-examples.ts";
+import { compileProject, readProject, toView } from "../packages/project/index.ts";
+
+const rows=[];
+const record=(issue,name,expected,observed,met)=>rows.push({issue,case:name,expected,observed,result:met?"expected":"reproduced"});
+const compile=async ({manifestBytes,resources})=>
+  toView(await compileProject(await readProject(manifestBytes,resources)));
+const attempt=async input=>{
+  try { return {view:await compile(input)}; }
+  catch (error) { if (!error.diagnostic) throw error; return {diagnostic:error.diagnostic}; }
+};
+
+for (const {name,wanted,change} of mistakes) {
+  const {diagnostic}=await attempt(changed(change));
+  if (!diagnostic) throw Error("Accepted invalid input · "+name);
+  const said=[diagnostic.message,diagnostic.remedy].filter(Boolean).join(" ");
+  const absent=wanted.filter(w=>!new RegExp("(?<![A-Za-z0-9])"+w.replaceAll(".","\\.")+"(?![A-Za-z0-9])").test(said));
+  record(82,name,"Names "+wanted.join(", "),diagnostic.code+" · "+said+(absent.length?" · absent "+absent.join(", "):""),!absent.length);
+}
+
+const baseline=(await compile(changed(()=>{}))).diagnostics.map(d=>d.code);
+for (const {name,change} of cautions) {
+  const extra=(await compile(changed(change))).diagnostics.map(d=>d.code).filter(c=>!baseline.includes(c));
+  record(85,name,"A warning",extra.join(", ") || "No notice",!!extra.length);
+}
+for (const name of supplyNames) {
+  const {diagnostic}=await attempt(named(name));
+  record(86,name,"Accepted as a display name",diagnostic?diagnostic.code+" · "+diagnostic.message:"Accepted",!diagnostic);
+}
+
+const temp=mkdtempSync(join(tmpdir(),"dogfood-"));
+let browser;
+try {
+  const pack=join(temp,"viewer");
+  execFileSync(process.execPath,[fileURLToPath(new URL("pack-viewer.mjs",import.meta.url)),pack],{stdio:"ignore"});
+  const executablePath=process.env.CHROME_BIN;
+  browser=await chromium.launch(executablePath?{executablePath}:{});
+  const open=async (data,options)=>{
+    const page=await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route("**/*",route=>{
+      const path=new URL(route.request().url()).pathname;
+      if (path==="/mount.js") return route.fulfill({contentType:"text/javascript",body:readFileSync(join(pack,"mount.js"))});
+      if (path==="/viewer.css") return route.fulfill({contentType:"text/css",body:readFileSync(join(pack,"viewer.css"))});
+      if (path==="/") return route.fulfill({contentType:"text/html",
+        body:'<link rel="stylesheet" href="/viewer.css"><div id="root"></div>'});
+      return route.abort();
+    });
+    await page.goto("http://fixture.test/");
+    await page.evaluate(async input=>{
+      const {mount}=await import("/mount.js");
+      mount(document.getElementById("root"),{...input,load:"eager"});
+    },{data,...options});
+    await page.locator(".zpg-stage > *").first().waitFor();
+    return page;
+  };
+  const show=(page,view)=>page.locator(`nav [data-view="${view}"]`).click();
+  const sheetOf=page=>page.getByLabel("Sheet",{exact:true}).inputValue();
+  const partsOf=page=>page.locator(".zpg-stage [data-object]").evaluateAll(b=>b.map(x=>x.dataset.object));
+
+  const data=await compile(separateBoards());
+  for (const [label,options,pick] of [
+    ["mount board:own",{board:"board:own"}],
+    ["mount board:own with sheet own",{board:"board:own",sheet:"own"}],
+    ["mount board:own with sheet own, then choose out",{board:"board:own",sheet:"own"},"out"],
+  ]) {
+    const page=await open(data,{...options,view:"schematic"});
+    if (pick) await page.getByLabel("Board",{exact:true}).selectOption("board:"+pick);
+    const board=pick ?? "own", scope=await page.locator(".zpg-viewer").getAttribute("data-scope");
+    if (scope!=="board:"+board) throw Error("Unexpected scope "+scope);
+    const sheet=await sheetOf(page);
+    record(83,label+" · Schematic","Sheet "+board,"Scope "+scope+", sheet "+sheet,sheet===board);
+    await show(page,"parts");
+    const parts=await partsOf(page);
+    record(83,label+" · Parts","Begins with "+board,parts.length+" parts, begins with "+parts[0],parts[0]?.startsWith(board+":"));
+    await page.close();
+  }
+
+  const ids=["in","out","hit","own"], ordered=await compile(separateBoards(ids));
+  const page=await open(ordered,{board:"board:in",view:"parts"});
+  const boards=await page.getByLabel("Board",{exact:true}).locator("option").evaluateAll(o=>o.map(x=>x.value).filter(Boolean));
+  record(83,"board list order",ids.join(", "),boards.map(b=>b.slice(6)).join(", "),boards.join()===ids.map(i=>"board:"+i).join());
+  const first=(await partsOf(page))[0].split(":")[0];
+  const refs=ordered.parts.filter(p=>p.id.startsWith(first+":")).map(p=>p.ref);
+  const sorted=refs.toSorted((a,b)=>a.localeCompare(b,"en",{numeric:true}));
+  record(83,"part order",sorted.join(", "),refs.join(", "),refs.join()===sorted.join());
+  await show(page,"pcb");
+  await page.locator(".zpg-stage svg [data-kind=pad]").first().waitFor();
+  const labels=await page.locator(".zpg-stage svg text").count();
+  record(84,"PCB view","References or values",labels+" text elements",labels>0);
+} finally {
+  await browser?.close();
+  rmSync(temp,{recursive:true,force:true});
+}
+
+if (process.argv.includes("--json")) console.log(JSON.stringify({node:process.version,rows},null,2));
+else {
+  for (const r of rows) console.log(`#${r.issue} ${r.result.padEnd(10)} ${r.case}\n    expected ${r.expected}\n    observed ${r.observed}`);
+  console.log(rows.filter(r=>r.result==="reproduced").length+" of "+rows.length+" cases reproduce an open finding");
+}
