@@ -1,10 +1,11 @@
 import { assemblyBrowser, occurrenceFocus, stackSample } from "./assembly.browser.ts";
 import { fineInspector, touchInspector } from "./touch.browser.ts";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
+import { stripTypeScriptTypes } from "node:module";
 import { cpSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -60,6 +61,74 @@ const shots=async(page:Page,label:string)=>{
     await page.screenshot({path:"test-results/fullset/"+engine.name()+"/"+label+".png"});
   }
 };
+
+// Top-level tests can be selected by name and still run when the staged build
+// below fails. Serve the mount sources with types stripped instead of packing.
+async function keyboardHost(t:TestContext, view:"pcb"|"schematic"|"guides") {
+  const html='<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/packages/viewer/viewer.css">'+
+    '<style>body{margin:0}</style><form><div id="a"></div></form>'+
+    '<script type="module">import {mount} from "/packages/viewer/mount.ts";window.mount=mount</script>';
+  const server=createServer((req,res)=>{
+    const send=(type:string,text:string)=>{res.setHeader("Content-Type",type+";charset=utf-8");res.end(text);};
+    const url=req.url!;
+    if (url==="/") return send("text/html",html);
+    if (url==="/packages/viewer/viewer.css") return send("text/css",readFileSync("."+url,"utf8"));
+    if (/^\/(packages|apps)\/[\w/-]+\.ts$/.test(url))
+      return send("text/javascript",stripTypeScriptTypes(readFileSync("."+url,"utf8")));
+    res.writeHead(404).end();
+  });
+  await new Promise<void>(ready=>server.listen(0,"127.0.0.1",ready));
+  t.after(()=>server.close());
+  const address=server.address();
+  assert.ok(address && typeof address!=="string");
+  const browser=await engine.launch(executablePath?{executablePath}:{});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:900},locale:"en-US",colorScheme:"dark",reducedMotion:"reduce"});
+  page.setDefaultTimeout(3500);
+  const errors:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.goto("http://127.0.0.1:"+address.port+"/");
+  await page.waitForFunction(()=>!!window.mount);
+  await page.evaluate(({data,view})=>{
+    const form=document.querySelector("form")!;
+    form.onsubmit=e=>{e.preventDefault();form.dataset.submitted=String(Number(form.dataset.submitted ?? 0)+1);};
+    window.a=window.mount(document.getElementById("a")!,{data,view,height:850});
+  },{data:await sample("base"),view});
+  return {page,errors,viewer:page.locator("#a .zpg-viewer"),form:page.locator("form")};
+}
+
+test("stock viewer keyboard: pin search Enter stays out of the host form",{timeout:30000},async t=>{
+  const {page,errors,viewer,form}=await keyboardHost(t,"pcb");
+  const search=viewer.locator("input");
+  await search.fill("R1.2");
+  await search.press("Enter");
+  assert.equal(await viewer.getAttribute("data-selected"),"pin:stage:upper:res:b");
+  assert.equal(await form.getAttribute("data-submitted"),null);
+  // Positive control: the same counter records a submit by the host itself.
+  await form.evaluate(f=>(f as HTMLFormElement).requestSubmit());
+  assert.equal(await form.getAttribute("data-submitted"),"1");
+  await shots(page,"keyboard-search");
+  assert.deepEqual(errors,[]);
+});
+
+for (const [view,selector] of [
+  ["schematic",'[data-contact="pin:stage:upper:res:b"] circle'],
+  ["guides",'text[data-pick="'+upper+'"]'],
+] as const) test("stock viewer keyboard: "+view+" menu Escape returns focus to the stage",{timeout:30000},async t=>{
+  const {page,errors,viewer}=await keyboardHost(t,view);
+  await viewer.locator(selector).click({button:"right"});
+  const menu=viewer.getByRole("menu");
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(e=>e.contains(document.activeElement)),"menu takes focus");
+  await page.keyboard.press("Escape");
+  assert.equal(await menu.count(),0);
+  assert.ok(await viewer.locator(".zpg-stage").evaluate(e=>e.contains(document.activeElement)),
+    "focus returns inside the same stage");
+  await shots(page,"keyboard-"+view);
+  await page.keyboard.press("1");
+  assert.equal(await viewer.getAttribute("data-view"),"pcb");
+  assert.deepEqual(errors,[]);
+});
 
 test("staged ZFB browser package, offline and multi-mount cross-probing", {timeout:120000}, async t=>{
   const temp=mkdtempSync(join(tmpdir(),"viewer-browser-"));
