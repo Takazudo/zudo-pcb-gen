@@ -101,17 +101,19 @@ export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<st
     const scale=drawing.getScreenCTM()?.a;
     if (!scale || scale===previous || !labels.length) return;
     previous=scale;
-    const gap=6/scale;
     const occupied=Array.from(drawing.querySelectorAll<SVGGElement>("g[data-kind]"),group=>{
       const box=group.getBBox();
       const stroke=Number(group.querySelector("line,path")?.getAttribute("stroke-width") ?? 0)/2;
       return new DOMRect(box.x-stroke,box.y-stroke,box.width+2*stroke,box.height+2*stroke);
     });
-    for (const {model,text,halfWidth,halfHeight} of labels) {
+    for (const {text} of labels) text.style.visibility="hidden";
+    // Keep generous gaps first, then fit the remaining labels more tightly.
+    for (const pixels of [6,2]) for (const {model,text,halfWidth,halfHeight} of labels) {
+      if (text.style.visibility==="visible") continue;
+      const gap=pixels/scale;
       const [cx,cy]=model.at.map(mm) as [number,number];
       const box=text.getBBox(), dx=box.width/(2*scale)+gap, dy=box.height/(2*scale)+gap;
       const sx=halfWidth+dx+1/scale, sy=halfHeight+dy+1/scale;
-      text.style.visibility="hidden";
       for (const [a,b] of [[0,-sy],[0,sy],[-sx,0],[sx,0],[0,-sy-2*dy],[0,sy+2*dy]] as const) {
         const u=cx+a,v=cy+b;
         if (u-dx<mm(x) || v-dy<mm(y) || u+dx>mm(x+w) || v+dy>mm(y+h) ||
@@ -123,7 +125,8 @@ export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<st
       }
     }
   }
-  return {drawing,refs,repaint,hasRefs:labels.length>0};
+  const shown=()=>labels.filter(({text})=>text.style.visibility==="visible").length;
+  return {drawing,refs,repaint,shown,total:labels.length};
 }
 
 // The guide is deliberately normalized per axis. Draw all wires below all

@@ -454,13 +454,20 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     } else {
       const panel=pcb(data,board!,selected,hidden,view==="copper"?route:[]);
       stage.append(panel.drawing);
-      if (view==="pcb" && panel.hasRefs) {
+      if (view==="pcb" && panel.total) {
         const toggle=button("Refs",()=>{
           prefs.refs=!prefs.refs;
           render();
         },prefs.refs);
         tools.insertBefore(toggle,tools.children[2] ?? null);
-        if (prefs.refs) repaint=panel.repaint;
+        toggle.setAttribute("aria-label","Refs");
+        // Crowded labels stay out. Say so, as a screenshot cannot be zoomed.
+        if (prefs.refs) repaint=()=>{
+          panel.repaint();
+          const shown=panel.shown(), rest=panel.total-shown;
+          toggle.textContent=rest?`Refs ${shown}/${panel.total}`:"Refs";
+          toggle.title=rest?`${rest} hidden for lack of room · Enlarge the board to see them`:"Refs";
+        };
         else panel.refs.remove();
       } else panel.refs.remove();
     }
