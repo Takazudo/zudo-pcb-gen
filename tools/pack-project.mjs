@@ -14,13 +14,15 @@ const source = fileURLToPath(new URL("../packages/", import.meta.url));
 const metadata = { version: "0.0.0", private: true, type: "module", engines: { node: ">=24.12 <25" } };
 const json = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { flag: "wx" });
 
-function initializer(dir) {
+export function initializer(dir, mode = "local") {
   mkdirSync(dir);
   json(join(dir, "package.json"), {
     ...metadata, name: "@takazudo/create-zudo-pcb-gen", bin: { "create-zudo-pcb-gen": "./create.mjs" },
   });
   for (const file of ["create.mjs", "starter.md"])
     copyFileSync(join(source, "create-zudo-pcb-gen", file), join(dir, file));
+  copyFileSync(join(source, "create-zudo-pcb-gen", mode === "local" ? "settings.mjs" : "registry.mjs"),
+    join(dir, "settings.mjs"));
   for (const [name, recipe] of [["divider", divider], ["two-board", twoBoard]]) {
     const { manifestBytes, resources } = recipe();
     const files = { "zpg.json": JSON.parse(Buffer.from(manifestBytes)) };
@@ -31,7 +33,7 @@ function initializer(dir) {
   }
 }
 
-function cli(dir) {
+export function cli(dir) {
   mkdirSync(dir);
   json(join(dir, "package.json"), {
     ...metadata, name: "@takazudo/zudo-pcb-gen", bin: { zpg: "./cli/main.mjs" },

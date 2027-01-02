@@ -93,6 +93,7 @@ function readSheet(doc: SourceForm, path: string, scope: string, name: string,
     const at = need(node, "at");
     return { ...identity(node), reference: instance ? field(instance, "reference") : property(node, "Reference")?.value,
       verifiedInstance: !!instance, unit: optional(instance ?? node, "unit") ?? optional(node, "unit"),
+      inBom: optional(node, "in_bom"), onBoard: optional(node, "on_board"),
       lib, definition, value: property(node, "Value")?.value, footprint: property(node, "Footprint")?.value,
       at: point("sheet", at), angle: orientation(at), mirror: optional(node, "mirror"),
       pins: children(node, "pin").map(p => ({ ...identity(p), number: value(p) })) };

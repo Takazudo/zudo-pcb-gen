@@ -18,6 +18,18 @@ require verified instances and one sheet, up to 256 symbols and 2048
 pins. Unknown shapes use pin blocks. Import IDs are snapshot-local, so
 drop imported selection and bindings on resource replacement.
 
+The separate `importedForInspection` path reads up to 512 symbols and 2048
+pins for preconversion only. Both readers count instances before grouping.
+Repeated pin numbers within one symbol share the export's single contact.
+`occurrences` retains every pin ID in file order. The first ID identifies
+the contact for selection. Every mapped copper pad must agree on its net.
+
+Verified single-output PWR_FLAG markers excluded from both BOM and board
+are recorded in `powerFlags` without inferring a connection. Board-only
+REF** holes require distinct UUIDs, explicit placement and BOM exclusions,
+and only unnumbered, unconnected non-plated drills. They remain on the
+board and in `compareParts(...).mechanical`, outside component matching.
+
 `layout` groups connected components by breadth-first walk. One horizontal
 channel per contact and a distinct vertical lane for each overlapping net
 keep branches separate. A filled dot is a junction, a gap is a crossing.

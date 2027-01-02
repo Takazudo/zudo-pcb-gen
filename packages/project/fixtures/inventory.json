@@ -1,0 +1,12 @@
+{
+  "probe.kicad_pcb": {
+    "kind": "synthetic",
+    "recipe": "Hand-drawn rectangular probe with a back receiver, two return lands, plated port, bore, arc, via and stored fill.",
+    "sha256": "98cc3514cb9f1371fca5533896a0a14033a272e0bccff8598d73af7ac5d87c87"
+  },
+  "probe.kicad_sch": {
+    "kind": "synthetic",
+    "recipe": "Hand-written single probe sheet with two occurrences of the receiver return pin and one port.",
+    "sha256": "4c0a92d171a5fdb0456fc4f8f7d1dbc0fc8912b2ca48dae35a7d8e5d949a5e88"
+  }
+}

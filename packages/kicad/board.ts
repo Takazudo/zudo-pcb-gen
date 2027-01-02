@@ -80,6 +80,7 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
     if (!ref) warn(fp, "reference", "Footprint has no reference. Cross-probing unavailable.");
     return { ...identity(fp), library: value(fp), ref, value: property(fp, "Value")?.value,
       path: optional(fp, "path"), layer: field(fp, "layer"), anchor, angle,
+      attributes: one(fp, "attr")?.items.flatMap(item => "value" in item ? [item.value] : []) ?? [],
       models: children(fp, "model").map(n => value(n)),
       pads: children(fp, "pad").map(pad => {
         const placement = need(pad, "at"), size = need(pad, "size");
