@@ -26,7 +26,7 @@ async function build(project: Project) {
     boards.push(await at(board.source, async () => {
       const projection = projectBoard(project, logical, board);
       const result = await generateBoard(local(board.id), projection.circuit, projection.layout);
-      const generation = accept(result).data;
+      const generation = accept(result, board.source).data;
       const evidence = await physical(project, board.id, generation, projection.reverse, logical.parts);
       return { id: board.id, projection, generation, ...evidence };
     }));
@@ -39,7 +39,7 @@ async function build(project: Project) {
     if (data.version === "2") {
       // Retain catalog checks without passing logical-only sources to the compiler.
       const footprints = checkFootprints(data, source);
-      if (!footprints.ok) throw new ProjectError(footprints.error.message + " " + footprints.error.remedy, source, footprints.error.code);
+      if (!footprints.ok) throw new ProjectError([footprints.error], source);
       logicalOnly.push({ block: block.id, diagnostics: footprints.diagnostics });
       continue;
     }
@@ -52,7 +52,7 @@ async function build(project: Project) {
       ...c, ref: block.refs.find(r => r.id === c.id)?.value ?? c.ref,
     }));
     const result = await compileCircuit(local(data.project), encode({ ...circuit, components }));
-    unassigned.push({ block: block.id, compilation: await at(source, () => accept(result).data),
+    unassigned.push({ block: block.id, compilation: await at(source, () => accept(result, source).data),
       diagnostics: result.diagnostics });
   }
   const sheets = presentation(project.sheets, logical.parts);

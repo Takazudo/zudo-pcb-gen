@@ -19,11 +19,13 @@ function block(input: unknown) {
     ports: ports.sort(byId) };
 }
 
-export function sheet(input: unknown) {
-  const s = fields(input, "id parts", "title");
+export function sheet(input: unknown, index = 0) {
+  const path = `$.sheets[${index}]`;
+  const s = fields(input, "id parts", "title", path);
   const parts = list(s.parts, 256, member, 1);
   unique(parts, "sheet component");
-  return { id: scope(s.id), title: s.title === undefined ? scope(s.id) : title(s.title), parts };
+  const id = scope(s.id);
+  return { id, title: s.title === undefined ? id : title(s.title, path + ".title"), parts };
 }
 export type Sheet = ReturnType<typeof sheet>;
 
@@ -107,7 +109,7 @@ export async function readProject(manifestBytes: Uint8Array, resources: Readonly
     if (!result.ok) {
       const diagnostic = result.diagnostics[0];
       const source = diagnostic.origin ?? await invalidOrigin(key, "circuit-json", bytes);
-      throw new ProjectError(diagnostic.message, source, diagnostic.code);
+      throw new ProjectError(result.diagnostics, source);
     }
     const data = result.snapshot.data;
     const source = result.snapshot.origins[0]!;
@@ -120,7 +122,7 @@ export async function readProject(manifestBytes: Uint8Array, resources: Readonly
   for (const { id, bytes } of input.boards) {
     const source = await origin("board:" + id, "board-layout", bytes);
     origins.push(source);
-    boards.push({ id, data: await at(source, () => parse(bytes)), source });
+    boards.push({ id, data: await at(source, () => parse(bytes, "board-layout")), source });
   }
   let assembly = null;
   if (input.assembly) {

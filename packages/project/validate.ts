@@ -250,9 +250,9 @@ export function readView(input: unknown): View {
       check(net.board === p.board && net.sources.includes(pin.source), "Wrong net scope");
     }
   }
-  const sheets = list(v.sheets, 65, input => {
+  const sheets = list(v.sheets, 65, (input,index) => {
     const { id, title, parts } = fields(input, "id title parts width height placements wires");
-    return sheet({ id, title, parts });
+    return sheet({ id, title, parts },index);
   }, 1);
   check(parts.every(p => sheets.some(s => s.parts.includes(p.id))), "Hidden occurrence");
   const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets }, circuits);
