@@ -84,8 +84,7 @@ try {
     const board=pick ?? "own", scope=await page.locator(".zpg-viewer").getAttribute("data-scope");
     if (scope!=="board:"+board) throw Error("Unexpected scope "+scope);
     const sheet=await sheetOf(page);
-    record(83,label+" · Schematic","Sheet "+board,"Scope "+scope+", sheet "+sheet,sheet===board,
-      !options.sheet && !pick && "Stays by agreement. The initial sheet keeps its documented default");
+    record(83,label+" · Schematic","Sheet "+board,"Scope "+scope+", sheet "+sheet,sheet===board);
     await show(page,"parts");
     const parts=await partsOf(page);
     record(83,label+" · Parts","Begins with "+board,parts.length+" parts, begins with "+parts[0],parts[0]?.startsWith(board+":"));
@@ -96,13 +95,13 @@ try {
   const page=await open(ordered,{board:"board:in",view:"parts"});
   const boards=await page.getByLabel("Board",{exact:true}).locator("option").evaluateAll(o=>o.map(x=>x.value).filter(Boolean));
   record(83,"board list order",ids.join(", "),boards.map(b=>b.slice(6)).join(", "),boards.join()===ids.map(i=>"board:"+i).join(),
-    "Not part of the agreed fix");
+    "Not part of this fix. The view stores boards sorted by ID");
   // Read the order from the page and use the view only to name each ID.
   const shown=await partsOf(page), first=shown[0].split(":")[0];
   const refs=shown.filter(id=>id.startsWith(first+":")).map(id=>ordered.parts.find(p=>p.id===id).ref);
   if (shown.length!==ordered.parts.length || refs.length!==5) throw Error("Unexpected Parts list");
   const sorted=refs.toSorted((a,b)=>a.localeCompare(b,"en",{numeric:true}));
-  record(83,"part order",sorted.join(", "),refs.join(", "),refs.join()===sorted.join(),"Not part of the agreed fix");
+  record(83,"part order",sorted.join(", "),refs.join(", "),refs.join()===sorted.join());
   await show(page,"pcb");
   await page.locator(".zpg-stage svg [data-kind=pad]").first().waitFor();
   const board=await page.locator(".zpg-viewer").getAttribute("data-scope");

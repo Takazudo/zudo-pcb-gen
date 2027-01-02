@@ -65,7 +65,7 @@ or use the staged relative paths in a plain browser module.
 | --- | --- |
 | data, src | Supply exactly one. A ViewV1 or ViewV2 object or a URL to its JSON. Both pass through readView, including already validated objects. |
 | board | Prefer `instance:panel` or `board:front`. An unqualified ID must be unique. A single choice can open automatically. An ambiguous or unsupported scope requires an explicit choice. |
-| sheet | Sheet ID. Defaults to the first sheet or one containing the initial selection. The initial board does not change this default. Choosing another board later keeps the current sheet if it shows that board and otherwise opens the first one that does. |
+| sheet | Sheet ID. Without it the viewer opens a sheet of the initial selection, otherwise the first sheet that shows the initial board, otherwise the first sheet. Choosing another board later keeps the current sheet if it shows that board and otherwise opens the first one that does. |
 | view, allowedViews | `pcb`, `schematic`, `3d`, `checks`, `copper`, `parts`, `guides`. The first supported allowed view is the default. Explicit unsupported requests show an explanation. Guide coordinates are normalized separately by axis. |
 | selected | Stable part or board-local net ID, for example `stage:upper` or `net:front:stage:middle`. References and aliases never identify objects. |
 | interaction | Optional booleans pan, zoom, select and path default to true. Selection disabled also blocks path picking. |
@@ -79,8 +79,8 @@ above, C for Copper, / to search, + and − to zoom, 0 to fit and arrows to
 pan the drawing. Drag in 3D to orbit and Shift-drag to pan. Use the menu
 or Shift+F10 on an object, arrows, Enter and Escape. Back follows local
 navigation history without changing the host URL. Each occurrence has its
-own camera and layer choices. Parts lists the selected board first, then all
-other and unassigned parts. Selection follows the validated reverse map
+own camera and layer choices. Parts lists the selected board first, then the
+other boards and unassigned parts, each by reference. Selection follows the validated reverse map
 and board graph. Explicit connector actions navigate to a peer terminal.
 They never extend a physical path.
 

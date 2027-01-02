@@ -2,7 +2,7 @@ import { sameRevision } from "../contracts/index.ts";
 import type { View as ProjectView } from "../project/view.ts";
 import { home, observeSize, type Camera } from "../../apps/viewer/src/features/scene/render.ts";
 import type { PageCursor } from "../../apps/viewer/src/features/schematic/index.ts";
-import { connectors, path, probe, sameAssignment, scopes, sheetFor, type Board, type Probe } from "./probe.ts";
+import { connectors, partOrder, path, probe, sameAssignment, scopes, sheetFor, type Board, type Probe } from "./probe.ts";
 import { assembly, drawAssembly } from "./assembly.ts";
 import { guides, pcb, scene, schematic } from "./render.ts";
 import type { Options } from "./mount.ts";
@@ -308,8 +308,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     panel.tabIndex=0;
     panel.append(node("h2",titles[view]));
     if (view==="parts") {
-      const local=data.parts.filter(p=>p.board===board?.id);
-      for (const p of [...local,...data.parts.filter(p=>!local.includes(p))]) {
+      for (const p of partOrder(data,board?.id)) {
         const b=choice(p.id,[p.board ?? "Unassigned",p.ref,p.value,p.id].join(" · "),
           allowed.includes("schematic") ? "schematic" : location.view);
         panel.append(b);
@@ -608,7 +607,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       if (requested && !scope) notice="Unknown or ambiguous board";
       const init=probe(data,location.id);
       if (!requested && init.design && !scope) location.scope="board:"+init.design;
-      if (!options.sheet && init.sheets.length) location.sheet=init.sheets[0]!;
+      if (!options.sheet) location.sheet=init.sheets[0] ?? sheetFor(data,design(location.scope),location.sheet);
     } else {
       const retained=(scope:string)=>!scope || !!design(scope) &&
         design(scope)===priorScopes.find(c=>c.key===scope)?.design;

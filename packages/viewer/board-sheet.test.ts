@@ -63,17 +63,21 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
   const separate = await compile(separateBoards());
   const schematic = { view: "schematic" } as const;
 
-  await t.test("the initial sheet keeps its documented default", async t => {
+  await t.test("the initial board opens its sheet unless a sheet or selection is given", async t => {
     for (const [options, expected] of [
-      [{ board: "board:own" }, "in"],
+      [{ board: "board:own" }, "own"],
+      [{ board: "own" }, "own"],
       [{ board: "board:own", sheet: "own" }, "own"],
       [{ board: "board:own", sheet: "out" }, "out"],
       [{ board: "board:own", selected: "own:upper" }, "own"],
+      [{ board: "board:own", selected: "out:upper" }, "out"],
     ] as const) {
       const v = await open(t, browser, separate, { ...schematic, ...options });
       assert.equal(await v.sheet.inputValue(), expected, JSON.stringify(options));
       assert.equal(await v.host.getAttribute("data-scope"), "board:own");
     }
+    const none = await open(t, browser, separate, schematic);
+    assert.equal(await none.sheet.inputValue(), "in", "no board opens the first sheet");
   });
 
   await t.test("a board change follows, and a manual sheet, Back and updates hold", async t => {
@@ -166,23 +170,24 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
     assert.ok((await v.drawn()).includes("out:tap"));
   });
 
-  await t.test("Parts puts the selected board first and hides nothing", async t => {
+  await t.test("Parts puts the selected board first, sorts by reference and hides nothing", async t => {
     const data = await compile(revise(separateBoards(), (m, read) => {
       m.blocks[2].assignments = { tap: null };
       const { value, save } = read("boards/own/board.json");
       value.placements = value.placements.filter((p: { component: string }) => p.component !== "tap");
       save();
     }));
-    const order = data.parts.map(p => p.id);
+    // R1 and R2 are upper and lower, TP1 to TP3 are input, return and tap.
+    const rows = (...boards: string[]) => [...boards.flatMap(b => ["upper", "lower", "input", "return", "tap"]
+      .map(id => b + ":" + id)).filter(id => id !== "own:tap"), "own:tap"];
     assert.equal(data.parts.find(p => p.id === "own:tap")!.board, null);
     const v = await open(t, browser, data, { board: "board:own", view: "parts" });
-    for (const board of ["own", "out", "in"]) {
-      await v.board.selectOption("board:" + board);
-      const local = data.parts.filter(p => p.board === board).map(p => p.id);
-      assert.deepEqual(await v.parts(), [...local, ...order.filter(id => !local.includes(id))]);
+    for (const boards of [["own", "in", "out"], ["out", "in", "own"], ["in", "out", "own"]]) {
+      await v.board.selectOption("board:" + boards[0]);
+      assert.deepEqual(await v.parts(), rows(...boards));
     }
     await v.board.selectOption("");
-    assert.deepEqual(await v.parts(), order);
+    assert.deepEqual(await v.parts(), rows("in", "out", "own"));
     await v.host.locator('.zpg-stage [data-object="own:tap"]').click();
     assert.equal(await v.host.getAttribute("data-selected"), "own:tap");
     assert.equal(await v.host.getAttribute("data-scope"), "");

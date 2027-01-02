@@ -12,13 +12,21 @@ export function scopes(data: ProjectView) {
   ];
 }
 
-// Changing the board keeps a sheet that already shows it. Otherwise take the
-// first one in sheet order, which can be shared. The reader puts every part on
-// a sheet, so the fallback only covers a scope without a design.
+// Keep a sheet that already shows the board. Otherwise take the first one in
+// sheet order, which can be shared. The reader puts every part on a sheet, so
+// the fallback only covers a scope without a design.
 export function sheetFor(data: ProjectView, design: string | undefined, current: string) {
   const local = new Set<string>(data.parts.filter(p => p.board === design).map(p => p.id));
   const showing = data.sheets.filter(s => s.parts.some(id => local.has(id)));
   return (showing.find(s => s.id === current) ?? showing[0])?.id ?? current;
+}
+
+// The chosen board comes first, then the others as in the board list, then
+// unassigned parts. References count naturally, so R2 precedes R10.
+export function partOrder(data: ProjectView, design: string | undefined) {
+  const boards = [design, ...data.boards.map(b => b.id).filter(id => id !== design), null];
+  return data.parts.toSorted((a, b) => boards.indexOf(a.board) - boards.indexOf(b.board) ||
+    a.ref.localeCompare(b.ref, "en", { numeric: true }) || (a.id < b.id ? -1 : 1));
 }
 
 // A design-local ID only has physical meaning together with the chosen scope.
