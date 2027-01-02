@@ -1,3 +1,5 @@
+import { netName } from "../contracts/index.ts";
+
 // A closed subset of JSON Schema 2020-12. The runtime reader and TypeScript
 // model use these same rules. Cross-reference checks live in index.ts.
 type Rule =
@@ -46,7 +48,7 @@ export const circuitSchema = {
       value: field(/^[A-Za-z0-9][A-Za-z0-9_+.%/-]{0,15}$/, "Use a short plain value such as 4.7k or 100nF (up to 16 characters)."),
     }), 1, 32),
     nets: list(record({
-      id, name: field(/^[A-Z][A-Z0-9_]{0,9}$/, "Use up to ten uppercase letters, digits or underscores starting with a letter."),
+      id, name: field(netName, "Use up to ten uppercase letters, digits or underscores. One leading + or - is allowed, as in +12V."),
       terminals: list(terminal, 2, 64),
     }), 1, 32),
     constraints: list(record({
