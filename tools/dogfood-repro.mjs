@@ -94,8 +94,7 @@ try {
   const ids=["in","out","hit","own"], ordered=await compile(separateBoards(ids));
   const page=await open(ordered,{board:"board:in",view:"parts"});
   const boards=await page.getByLabel("Board",{exact:true}).locator("option").evaluateAll(o=>o.map(x=>x.value).filter(Boolean));
-  record(83,"board list order",ids.join(", "),boards.map(b=>b.slice(6)).join(", "),boards.join()===ids.map(i=>"board:"+i).join(),
-    "Not part of this fix. The view stores boards sorted by ID");
+  record(83,"board list order",ids.join(", "),boards.map(b=>b.slice(6)).join(", "),boards.join()===ids.map(i=>"board:"+i).join());
   // Read the order from the page and use the view only to name each ID.
   const shown=await partsOf(page), first=shown[0].split(":")[0];
   const refs=shown.filter(id=>id.startsWith(first+":")).map(id=>ordered.parts.find(p=>p.id===id).ref);

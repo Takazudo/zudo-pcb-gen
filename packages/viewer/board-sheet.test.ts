@@ -119,6 +119,14 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
     assert.equal(await v.sheet.inputValue(), "own", "no board keeps the sheet");
   });
 
+  await t.test("the board list follows the project file", async t => {
+    for (const ids of [["in", "out", "hit", "own"], ["own", "hit", "out", "in"]]) {
+      const v = await open(t, browser, await compile(separateBoards(ids)), schematic);
+      assert.deepEqual(await v.board.locator("option").evaluateAll(o =>
+        o.map(x => (x as HTMLOptionElement).value).filter(Boolean)), ids.map(id => "board:" + id));
+    }
+  });
+
   await t.test("the keyboard focus stays on the board list", async t => {
     const v = await open(t, browser, separate, { ...schematic, board: "board:in" });
     await v.board.focus();

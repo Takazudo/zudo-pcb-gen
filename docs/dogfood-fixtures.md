@@ -33,7 +33,8 @@ Each fix has its own pull request.
   board. An explicit `sheet`, an initial selection and a manual sheet choice
   come first, see [viewer options](viewer-api.md). Parts lists the selected
   board first and sorts by reference. The regression test is
-  `packages/viewer/board-sheet.test.ts`. The board list stays sorted by ID.
+  `packages/viewer/board-sheet.test.ts`. The board list follows
+  `boards` in `zpg.json`.
 - #85, resolved: near copper, loose copper and a via in a pad are warnings that
   the author asks for in [settings.notices](project-format.md#copper-notices).
   There is no default distance. The regression test is
