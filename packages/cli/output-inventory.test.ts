@@ -114,10 +114,10 @@ test("reject omissions, aliases, stale evidence and mixed designs", async () => 
   const project = await readProject(manifestBytes, resources);
   const inventory = metadata(await compileProject(project));
   await complete(project, inventory);
-  const [core, front] = inventory.designs;
+  const [front, core] = inventory.designs;
   assert.ok(core && front);
   const reject = async (patch: Partial<typeof core>) =>
-    assert.rejects(complete(project, { ...inventory, designs: [{ ...core, ...patch }, front] }), assert.AssertionError);
+    assert.rejects(complete(project, { ...inventory, designs: [front, { ...core, ...patch }] }), assert.AssertionError);
   for (const file of core.files) await reject({ files: core.files.filter(f => f !== file) });
   for (const field of ["pcb", "receipt"] as const) {
     const copy = structuredClone(inventory);

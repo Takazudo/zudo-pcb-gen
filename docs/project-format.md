@@ -148,7 +148,8 @@ character limit. Keep immutable IDs when changing labels, references or paths.
   can appear on multiple sheets. One automatic sheet includes any remaining
   occurrences. An empty list requests automatic presentation throughout.
   No wire or net declarations belong to a sheet.
-- Declare 0–16 designs. Each file must be `boards/<design>/board.json`.
+- Declare 0–16 designs. The view, the CLI report and the board list of the
+  viewer follow this order. Each file must be `boards/<design>/board.json`.
   It is a [Layout v1](../packages/board-generator/layout.ts) in JSON, with
   numeric version 1, rectangular outline, two-layer stackup, placements,
   segments and vias inline. `component` accepts `block:component` and `net`

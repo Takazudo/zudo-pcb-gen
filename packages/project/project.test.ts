@@ -5,6 +5,7 @@ import { updateBoard } from "../board-generator/index.ts";
 import { mmToNm, objectId, projectId, request, sameRevision } from "../contracts/index.ts";
 import { compileProject, ProjectError, readProject, readView, toView, worldPoint, type View } from "./index.ts";
 import { divider, twoBoard } from "./examples.ts";
+import { separateBoards } from "./dogfood-examples.ts";
 import { encode } from "./check.ts";
 import { derive } from "./view.ts";
 
@@ -271,6 +272,25 @@ test("invalid author resources fail with diagnostics and a source origin", async
   await assert.rejects(p.build,/projection exceeds/);
 });
 
+test("boards follow the project file while origins and board files stay the same", async () => {
+  const build = async (ids: string[]) => {
+    const { manifestBytes, resources } = separateBoards(["in", "out", "hit"]);
+    const manifest = decode(manifestBytes);
+    manifest.boards = ids.map(id => manifest.boards.find((b: { id: string }) => b.id === id));
+    return compileProject(await readProject(encode(manifest), resources));
+  };
+  const files = (s: Awaited<ReturnType<typeof build>>) =>
+    new Map(s.data.boards.map(b => [b.id, b.generation.pcb.text]));
+  const first = await build(["in", "out", "hit"]), second = await build(["hit", "out", "in"]);
+  for (const [snapshot, ids] of [[first, ["in", "out", "hit"]], [second, ["hit", "out", "in"]]] as const) {
+    const view = readView(JSON.stringify(toView(snapshot)));
+    assert.deepEqual(view.boards.map(b => b.id), ids);
+    assert.deepEqual([...new Set(view.inventory.map(row => row.board))], ids);
+    assert.deepEqual(snapshot.origins.map(o => o.source).filter(s => s.startsWith("board:")), ["board:hit", "board:in", "board:out"]);
+  }
+  for (const [id, text] of files(first)) assert.equal(files(second).get(id), text);
+});
+
 test("transform rejects reflections, scale, skew, unit errors and world overflow", async () => {
   const variants = [
     { rotation:[[-1,0,0],[0,1,0],[0,0,1]] }, { rotation:[[2,0,0],[0,1,0],[0,0,1]] },
@@ -428,7 +448,7 @@ test("portable readback checks each assigned component and terminal against its 
   const mutations: ((v: View) => void)[] = [
     v => { v.inventory.pop(); },
     v => { v.inventory[0]!.value = "33k"; },
-    v => { v.inventory[0]!.board = "front"; },
+    v => { v.inventory[0]!.board = "core"; },
     v => { v.inventory[0]!.footprint = "ZudoSynthetic:R_Narrow"; },
     v => { v.inventory[0]!.terminals[0]!.number = "2"; },
     v => { v.symbols[0]!.pins[0]!.id = "made-up"; },

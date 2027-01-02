@@ -43,7 +43,7 @@ function manifest(input: unknown) {
     const design = scope(b.id);
     check(b.file === "boards/" + design + "/board.json", "Expected board resource for " + design);
     return { id: design, file: b.file };
-  }).sort(byId);
+  });
   const blocks = list(m.blocks, 32, block, 1).sort(byId);
   const sheets = list(m.sheets, 64, sheet);
   const links = list(m.links === undefined ? [] : m.links, 128, readLink).sort(byId);
@@ -124,9 +124,10 @@ export async function readProject(manifestBytes: Uint8Array, resources: Readonly
   const boards = [];
   for (const { id, bytes } of input.boards) {
     const source = await origin("board:" + id, "board-layout", bytes);
-    origins.push(source);
     boards.push({ id, data: await at(source, () => parse(bytes, "board-layout")), source });
   }
+  // Boards keep the author's order. Origins stay sorted by ID.
+  origins.push(...boards.toSorted(byId).map(b => b.source));
   let assembly = null;
   if (input.assembly) {
     const bytes = input.assembly;
