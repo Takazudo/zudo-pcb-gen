@@ -11,7 +11,8 @@ CHROME_BIN=/path/to/chromium node tools/dogfood-repro.mjs
 Add `--json` for a machine-readable record. Each line gives the expected and
 the observed behavior. `reproduced` means that the finding is still open and
 `expected` means that it is resolved or is a control case. A reproduced
-finding does not fail the run. Exit 1 means that the run itself broke.
+finding does not fail the run. A `note` marks a request that stays open by
+agreement, so a correct fix leaves that line as it is. Exit 1 means that the run itself broke.
 
 | Finding | Recipe in `packages/project/dogfood-examples.ts` |
 | --- | --- |

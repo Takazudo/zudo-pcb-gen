@@ -53,12 +53,12 @@ const diagonal = (d: Draft) => { d.layout.segments.find(s => s.id === "feed")!.e
 export const mistakes: { name: string; wanted: string[]; change: (draft: Draft) => void }[] = [
   { name: "comma in a sheet title", wanted: ["title", "sheets"],
     change: d => { d.manifest.sheets = [{ id: "main", title: "ERROR, the distance", parts: ["stage:upper"] }]; } },
-  { name: "numeric coordinate", wanted: ["at", "placements"],
+  { name: "numeric coordinate", wanted: ["placements[0].at"],
     change: d => { d.layout.placements[0]!.at = [5.5, 2]; } },
   { name: "diagonal segment", wanted: ["feed"], change: diagonal },
   { name: "unsupported rotation", wanted: ["upper", "clockwise"],
     change: d => { d.layout.placements.find(p => p.component === "upper")!.clockwise = 45; } },
-  { name: "two nets cross", wanted: ["ground", "middle", "F.Cu", "120"],
+  { name: "two nets cross", wanted: ["ground", "middle", "F.Cu", "120", "71"],
     change: d => { d.layout.segments.push(segment("extra", "ground", ["120", "65"], ["120", "77"])); } },
   { name: "non-ASCII value", wanted: ["components", "4.7k"],
     change: d => { d.circuit.components[0]!.value = "10k\u03a9"; } },
@@ -75,9 +75,11 @@ export const mistakes: { name: string; wanted: string[]; change: (draft: Draft) 
 
 // Valid today and after any warning is added. Each isolates one notice (#85).
 // `about` lists the copper IDs that a useful warning can point to.
-export const cautions: { name: string; about: string[]; change: (draft: Draft) => void }[] = [
+export const cautions: { name: string; about: string[]; note?: string; change: (draft: Draft) => void }[] = [
   // The spur starts in the input pad. Its end stops 0.01 mm before `stub`.
-  { name: "near-touching tracks", about: ["near", "stub"], change: d => { d.layout.segments.push(
+  { name: "near-touching tracks", about: ["near", "stub"],
+    note: "No notice is correct without a distance from the author. The fix adds that setting here",
+    change: d => { d.layout.segments.push(
     segment("spur", "supply", ["107", "71"], ["107", "84"]),
     segment("near", "supply", ["107", "84"], ["124.67", "84"])); } },
   { name: "loose track", about: ["loose"], change: d => {
