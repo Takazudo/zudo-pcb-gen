@@ -147,7 +147,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "204e910324b7472b5b8cde958b16674c432114e6b399529f6a040cc11e92bbbb");
+    "3313fb64564c2e76feaad9970d85bf0403fed8c2e3b2a284ee264d608e84da50");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -757,17 +757,18 @@ test("crowded PCB references use the free space and count what stays hidden",asy
     if (width===1440) assert.equal(shown,spots.length);
     else {
       assert.ok(shown>0 && shown<spots.length);
-      const text=`${spots.length-shown} of ${spots.length} refs hidden · Too little room`;
+      const text=`${spots.length-shown} of ${spots.length} refs hidden`;
       assert.equal(await note.innerText(),text);
       assert.ok(await viewer.evaluate(v=>v.scrollWidth<=v.clientWidth));
-      const size=await stage.boundingBox();
+      const sizes=()=>stage.evaluate(s=>[s,s.querySelector(":scope>svg")!].map(e=>[e.clientWidth,e.clientHeight]));
+      const size=await sizes();
       await toggle.click();
       assert.equal(await note.count(),0);
       // The note must not move the drawing, or both would change forever.
-      assert.deepEqual(await stage.boundingBox(),size);
+      assert.deepEqual(await sizes(),size);
       await toggle.press("Space");
       assert.equal(await note.innerText(),text);
-      assert.deepEqual(await stage.boundingBox(),size);
+      assert.deepEqual(await sizes(),size);
       assert.ok(await toggle.evaluate(e=>e===document.activeElement));
     }
     assert.ok(await labels.evaluateAll(rows=>rows.every((r,i)=>{

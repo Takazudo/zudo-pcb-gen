@@ -467,7 +467,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
         if (prefs.refs) repaint=()=>{
           panel.repaint();
           const rest=panel.hiddenRefs();
-          missing.textContent=`${rest} of ${panel.total} refs hidden · Too little room`;
+          missing.textContent=`${rest} of ${panel.total} refs hidden`;
           missing.hidden=!rest;
         };
         else {
