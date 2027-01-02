@@ -460,15 +460,20 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
           render();
         },prefs.refs);
         tools.insertBefore(toggle,tools.children[2] ?? null);
-        toggle.setAttribute("aria-label","Refs");
-        // Crowded labels stay out. Say so, as a screenshot cannot be zoomed.
+        // Crowded labels stay out. Say so on the drawing, where a changing
+        // count cannot wrap the toolbar and resize the stage again.
+        const missing=node("small");
+        stage.append(missing);
         if (prefs.refs) repaint=()=>{
           panel.repaint();
-          const shown=panel.shown(), rest=panel.total-shown;
-          toggle.textContent=rest?`Refs ${shown}/${panel.total}`:"Refs";
-          toggle.title=rest?`${rest} hidden for lack of room · Enlarge the board to see them`:"Refs";
+          const rest=panel.hiddenRefs();
+          missing.textContent=`${rest} of ${panel.total} refs hidden · Too little room`;
+          missing.hidden=!rest;
         };
-        else panel.refs.remove();
+        else {
+          panel.refs.remove();
+          missing.remove();
+        }
       } else panel.refs.remove();
     }
     transform();

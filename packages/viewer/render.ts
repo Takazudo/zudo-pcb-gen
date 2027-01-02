@@ -125,8 +125,8 @@ export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<st
       }
     }
   }
-  const shown=()=>labels.filter(({text})=>text.style.visibility==="visible").length;
-  return {drawing,refs,repaint,shown,total:labels.length};
+  const hiddenRefs=()=>labels.filter(({text})=>text.style.visibility!=="visible").length;
+  return {drawing,refs,repaint,hiddenRefs,total:labels.length};
 }
 
 // The guide is deliberately normalized per axis. Draw all wires below all

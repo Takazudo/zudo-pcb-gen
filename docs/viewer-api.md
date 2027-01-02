@@ -81,7 +81,7 @@ or Shift+F10 on an object, arrows, Enter and Escape. Back follows local
 navigation history without changing the host URL. Each occurrence has its
 own camera and layer choices. Refs in the PCB view switches the reference
 labels. A label without room between the copper stays out until you zoom in.
-The button then counts the visible labels, for example `Refs 12/30`. Parts lists the selected board first, then the
+The drawing then says how many are hidden. Parts lists the selected board first, then the
 other boards and unassigned parts, each by reference. Selection follows the validated reverse map
 and board graph. Explicit connector actions navigate to a peer terminal.
 They never extend a physical path.

@@ -147,7 +147,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "f30ce8153b39d7253bd2b6712dc4d3e567af982364dbb611cb07ee38aa7cbef0");
+    "204e910324b7472b5b8cde958b16674c432114e6b399529f6a040cc11e92bbbb");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -745,7 +745,8 @@ test("crowded PCB references use the free space and count what stays hidden",asy
   });
   const data=toView(await compileProject(await readProject(input.manifestBytes,input.resources)));
   const labels=viewer.locator("svg text[data-ref]:visible"), toggle=viewer.getByRole("button",{name:"Refs",exact:true});
-  for (const width of [1440,390]) {
+  const note=viewer.locator(".zpg-stage>small"), stage=viewer.locator(".zpg-stage");
+  for (const width of [1440,390,340]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(data=>{
       window.a.dispose();
@@ -756,13 +757,17 @@ test("crowded PCB references use the free space and count what stays hidden",asy
     if (width===1440) assert.equal(shown,spots.length);
     else {
       assert.ok(shown>0 && shown<spots.length);
-      assert.equal(await toggle.innerText(),`Refs ${shown}/${spots.length}`);
-      assert.match((await toggle.getAttribute("title"))!,new RegExp("^"+(spots.length-shown)+" hidden"));
+      const text=`${spots.length-shown} of ${spots.length} refs hidden · Too little room`;
+      assert.equal(await note.innerText(),text);
       assert.ok(await viewer.evaluate(v=>v.scrollWidth<=v.clientWidth));
+      const size=await stage.boundingBox();
       await toggle.click();
-      assert.equal(await toggle.innerText(),"Refs");
+      assert.equal(await note.count(),0);
+      // The note must not move the drawing, or both would change forever.
+      assert.deepEqual(await stage.boundingBox(),size);
       await toggle.press("Space");
-      assert.equal(await toggle.innerText(),`Refs ${shown}/${spots.length}`);
+      assert.equal(await note.innerText(),text);
+      assert.deepEqual(await stage.boundingBox(),size);
       assert.ok(await toggle.evaluate(e=>e===document.activeElement));
     }
     assert.ok(await labels.evaluateAll(rows=>rows.every((r,i)=>{
@@ -774,7 +779,7 @@ test("crowded PCB references use the free space and count what stays hidden",asy
     })));
     for (let i=0;i<7;i++) await viewer.getByTitle("Zoom in").click();
     assert.equal(await labels.count(),spots.length);
-    assert.equal(await toggle.innerText(),"Refs");
+    assert.equal(await note.isVisible(),false);
   }
   assert.deepEqual(errors,[]);
 });
