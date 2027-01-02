@@ -317,7 +317,9 @@ test("electrical project and layout entry points still reject partless boards an
   await assert.rejects(compileProject(await readProject(encode(manifest), resources)), /assigned components/);
   for (const change of [{ layer: "F.Mask" },{ layer: "F.SilkS" },{ end: ["110","72"] },{ net: "absent" }]) {
     const segments = [{ ...layout.segments[0], ...change }];
-    assert.throws(() => validate({ ...layout, segments }, circuit), /orthogonal segment|Unknown net/);
+    const reason = "layer" in change ? /segments\[0\]\.layer.*feed.*F\.Cu or B\.Cu/ :
+      "net" in change ? /segments\[0\]\.net.*Unknown net.*feed/ : /segments\[0\].*feed.*orthogonal segment/;
+    assert.throws(() => validate({ ...layout, segments }, circuit), reason);
   }
   delete layout.segments[0].net;
   assert.throws(() => validate(layout, circuit), /Expected exactly/);
