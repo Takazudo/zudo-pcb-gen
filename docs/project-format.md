@@ -50,8 +50,16 @@ that external files are current.
 
 `readProject` checks resource declarations and author circuits. `compileProject`
 resolves references, projections, geometry and evidence into one ProjectSnapshot.
-A failure rejects with a ProjectError carrying a diagnostic and the relevant
-logical origin where available. A missing resource points to its declaration.
+A failure rejects with a `ProjectError`. Iterate `error.diagnostics` for individual
+codes, messages, remedies and origins. Use `error.message` for the combined
+text. The singular `error.diagnostic` carries the first finding's metadata
+and the combined text. A missing resource points to its declaration.
+
+Paths start at `$` and array indices start at zero. Board validation collects
+independent placement, segment and via row failures in that order. Parsing,
+projection and dependent geometry checks can still stop at the first error.
+Overlap coordinates identify the centre of the intersecting conservative
+envelopes in mm. They do not establish electrical contact or clearance.
 Keep the last valid snapshot visibly stale only within the same open project.
 
 ## Logical authoring in Project 2

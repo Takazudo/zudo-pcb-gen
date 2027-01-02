@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "../project/check.ts";
+import { parse, ProjectError } from "../project/check.ts";
 import { compileProject, readProject, readView, toView } from "../project/index.ts";
 
 export const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -104,8 +104,8 @@ export function capture(root) {
 
 export async function inspect(input, ticket) {
   const { paths, bytes } = input;
-  let diagnostic = input.issue;
-  if (!diagnostic) {
+  let failures = input.issue ? [input.issue] : [];
+  if (!failures.length) {
     try {
       const project = await readProject(bytes.get("zpg.json"), bytes, ticket);
       const view = readView(JSON.stringify(toView(await compileProject(project))));
@@ -134,12 +134,13 @@ export async function inspect(input, ticket) {
       };
       return { view, report };
     } catch (error) {
-      const d = error.diagnostic;
-      diagnostic = problem(d?.code ?? "project.invalid", paths.get(d?.origin?.source) ?? "zpg.json",
-        d?.message ?? "Invalid project data");
+      failures = error instanceof ProjectError ? error.diagnostics.map(d => ({
+        ...problem(d.code, paths.get(d.origin?.source) ?? "zpg.json", [d.message, d.remedy].filter(Boolean).join(" ")),
+        ...(d.remedy && { remedy: d.remedy }),
+      })) : [problem("project.invalid", "zpg.json", "Invalid project data")];
     }
   }
-  return { report: { status: "invalid", native: "not-run", diagnostics: [diagnostic] } };
+  return { report: { status: "invalid", native: "not-run", diagnostics: failures } };
 }
 
 export function assertCurrent(root, input) {

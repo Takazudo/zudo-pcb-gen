@@ -23,9 +23,9 @@ export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Digest> {
 
 export const prefix = { resistor: "R", capacitor: "C", testpoint: "TP" } as const;
 
-function unique(seen: Set<string>, name: string, path: string) {
-  if (seen.has(name)) throw new InvalidCircuit("duplicate", path, "Duplicate " + name, "Give each entry a distinct identifier.");
-  seen.add(name);
+function unique(seen: Map<string,string>, name: string, path: string) {
+  if (seen.has(name)) throw new InvalidCircuit("duplicate", path, "Duplicate " + name + ", first declared at " + seen.get(name), "Give each entry a distinct identifier.");
+  seen.set(name, path);
 }
 
 function resolve<T extends { id: string }>(entries: readonly T[], id: string, path: string): T {
@@ -45,14 +45,14 @@ function normalize(d: Circuit | CircuitV2): AuthorDesign {
   if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(d.project)) {
     throw new InvalidCircuit("filename", "$.project", "Reserved device name", "Choose a portable project ID for the output filename.");
   }
-  const ids = new Set<string>();
+  const ids = new Map<string,string>();
   for (const key of ["symbols", "footprints", "components", "nets", "constraints"] as const) {
     d[key].forEach((row, i) => unique(ids, row.id, `$.${key}[${i}].id`));
   }
 
   const symbols = d.symbols.map(({ id, kind, pins }, i) => {
     const path = `$.symbols[${i}].pins`;
-    const localIds = new Set<string>();
+    const localIds = new Map<string,string>();
     const sorted = pins.map(({ id, number, type }, j) => {
       unique(localIds, id, path + "[" + j + "].id");
       return { id, number, type };
@@ -63,7 +63,7 @@ function normalize(d: Circuit | CircuitV2): AuthorDesign {
     }
     return { id, kind, pins: sorted };
   });
-  const libraries = new Set<string>();
+  const libraries = new Map<string,string>();
   const footprints = d.footprints.map(({ id, libraryId, pads }, i) => {
     const path = `$.footprints[${i}]`;
     unique(libraries, libraryId.toLowerCase(), path + ".libraryId");
@@ -73,7 +73,7 @@ function normalize(d: Circuit | CircuitV2): AuthorDesign {
     }
     return { id, libraryId, pads: sorted };
   });
-  const refs = new Set<string>();
+  const refs = new Map<string,string>();
   const components = d.components.map(({ id, ref, value, symbol, footprint }, i) => {
     const path = `$.components[${i}]`;
     unique(refs, ref, path + ".ref");
@@ -88,7 +88,7 @@ function normalize(d: Circuit | CircuitV2): AuthorDesign {
     return { id, ref, value, symbol, footprint };
   });
 
-  const names = new Set<string>();
+  const names = new Map<string,string>();
   const connected = new Map<string, Terminal>();
   const nets = d.nets.map((net, i) => {
     const { id, name, terminals } = net;
@@ -122,7 +122,7 @@ function normalize(d: Circuit | CircuitV2): AuthorDesign {
     }
   });
 
-  const constrained = new Set<string>();
+  const constrained = new Map<string,string>();
   const constraints = d.constraints.map(({ id, net, maxPins }, i) => {
     const path = `$.constraints[${i}]`;
     const target = resolve(nets, net, path + ".net");

@@ -164,22 +164,24 @@ export function projectBoard(project: Project, composition: Composition, board: 
   const reverse = new Map([...parts.map(p => [projected(p.id),p.id] as const),
     ...local.map(n => [projected(n.sources[0]!),n.id] as const)]);
   const data = fields(board.data, "version outline stackup placements segments vias");
-  function resolve(key: unknown, sources: string[]) {
-    check(typeof key === "string", "Expected source ID");
+  function resolve(key: unknown, sources: string[], path: string) {
+    check(typeof key === "string", path + " — Expected source ID");
     const matches = sources.filter(s => key === s || s.endsWith(":" + key));
-    check(matches.length === 1, "Unknown or ambiguous layout ID " + key);
+    const label = /^[a-z][a-z0-9-]{0,31}(:[a-z][a-z0-9-]{0,31})?$/.test(key) ? " " + key : "";
+    check(matches.length === 1, path + (matches.length ? " — Ambiguous" : " — Unknown") + " layout ID" + label);
     return matches[0]!;
   }
-  function route(value: unknown, keys: string) {
-    const item = fields(value, keys);
-    const source = resolve(item.net, local.flatMap(n => n.sources));
+  function route(value: unknown, keys: string, path: string) {
+    const item = fields(value, keys, "", path);
+    const source = resolve(item.net, local.flatMap(n => n.sources), path + ".net");
     return { ...item, net: projected(local.find(n => n.sources.includes(source))!.sources[0]!) };
   }
   // validate() in generateBoard checks all remaining fields, units and geometry.
-  const layout = { ...data, placements: list(data.placements, 32, v => {
-    const item = fields(v, "component at clockwise");
-    return { ...item, component: projected(resolve(item.component, parts.map(p => p.id))) };
-  }), segments: list(data.segments, 1024, v => route(v, "id net layer start end width")),
-    vias: list(data.vias, 1024, v => route(v, "id net at diameter drill")) } as unknown as Layout;
+  const layout = { ...data, placements: list(data.placements, 32, (v,i) => {
+    const path = `$.placements[${i}]`;
+    const item = fields(v, "component at clockwise", "", path);
+    return { ...item, component: projected(resolve(item.component, parts.map(p => p.id), path + ".component")) };
+  }), segments: list(data.segments, 1024, (v,i) => route(v, "id net layer start end width", `$.segments[${i}]`)),
+    vias: list(data.vias, 1024, (v,i) => route(v, "id net at diameter drill", `$.vias[${i}]`)) } as unknown as Layout;
   return { circuit: encode(circuit), layout, reverse };
 }
