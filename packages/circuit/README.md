@@ -17,7 +17,11 @@ Schema validation alone cannot enforce raw JSON or cross-reference rules.
 Give each entity an immutable lowercase ID. IDs in the five top-level lists
 share a namespace. Pin IDs are local to their symbol. A terminal refers to a
 component ID and a pin ID in that component's symbol. Display references and
-net names can change. Retain the project ID across revisions and never reuse
+net names can change. A net name has up to ten characters, including an
+optional leading `+` or `-`. The rest starts with an uppercase letter or digit
+and continues with uppercase letters, digits or underscores, for example
+`3V2`, `+12V` or `-12V`. Generated KiCad labels use the same spelling. Retain
+the project ID across revisions and never reuse
 an ID for a different object.
 
 1. Use string version `"1"` and a project ID that matches the request.
