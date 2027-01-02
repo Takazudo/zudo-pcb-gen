@@ -115,7 +115,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     details.append(node("p",[...notes,"Rectangles only · Nominal thickness required · Illustrative"].join(" · ")));
   }
   let opener:HTMLElement|SVGElement=trigger;
-  const preferences=new Map<string,{cameras:Map<string,Camera>; hidden:Set<string>}>();
+  const preferences=new Map<string,{cameras:Map<string,Camera>; hidden:Set<string>; refs:boolean}>();
   // A queued first observation or a resize must not dismiss a newly
   // opened menu. Keep its position and focus anchored to this mount.
   const resize=observeSize(()=>{if (!menu.hidden) placeMenu();repaint();});
@@ -381,7 +381,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     showNets();
     clearStage();
     const route=inspect();
-    const prefs=preferences.get(scope) ?? {cameras:new Map<string,Camera>(),hidden:new Set<string>()};
+    const prefs=preferences.get(scope) ?? {cameras:new Map<string,Camera>(),hidden:new Set<string>(),refs:true};
     preferences.set(scope,prefs);
     const {cameras,hidden}=prefs;
     const cameraKey=view==="schematic"?view+"/"+sheet:view;
@@ -451,7 +451,19 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
         stage.append(canvas);
         repaint=()=>scene(data,board!,selected,ctx,camera);
       }
-    } else stage.append(pcb(board!,selected,hidden,view==="copper"?route:[]));
+    } else {
+      const panel=pcb(data,board!,selected,hidden,view==="copper"?route:[]);
+      stage.append(panel.drawing);
+      if (view==="pcb" && panel.hasRefs) {
+        const toggle=button("Refs",()=>{
+          prefs.refs=!prefs.refs;
+          render();
+        },prefs.refs);
+        tools.insertBefore(toggle,tools.children[2] ?? null);
+        if (prefs.refs) repaint=panel.repaint;
+        else panel.refs.remove();
+      } else panel.refs.remove();
+    }
     transform();
     report();
     if (focus && !focus.isConnected) {
@@ -607,7 +619,9 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       if (requested && !scope) notice="Unknown or ambiguous board";
       const init=probe(data,location.id);
       if (!requested && init.design && !scope) location.scope="board:"+init.design;
-      if (!options.sheet) location.sheet=init.sheets[0] ?? sheetFor(data,design(location.scope),location.sheet);
+      // A selection on another board is refused below, so it has no say here.
+      const own=!location.scope || !init.design || init.design===design(location.scope);
+      if (!options.sheet) location.sheet=(own && init.sheets[0]) || sheetFor(data,design(location.scope),location.sheet);
     } else {
       const retained=(scope:string)=>!scope || !!design(scope) &&
         design(scope)===priorScopes.find(c=>c.key===scope)?.design;

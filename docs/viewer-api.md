@@ -65,7 +65,7 @@ or use the staged relative paths in a plain browser module.
 | --- | --- |
 | data, src | Supply exactly one. A ViewV1 or ViewV2 object or a URL to its JSON. Both pass through readView, including already validated objects. |
 | board | Prefer `instance:panel` or `board:front`. An unqualified ID must be unique. A single choice can open automatically. An ambiguous or unsupported scope requires an explicit choice. |
-| sheet | Sheet ID. Without it the viewer opens a sheet of the initial selection, otherwise the first sheet that shows the initial board, otherwise the first sheet. Choosing another board later keeps the current sheet if it shows that board and otherwise opens the first one that does. |
+| sheet | Sheet ID. Without it the viewer opens a sheet of the initial selection if that fits the initial board, otherwise the first sheet that shows the initial board, otherwise the first sheet. Choosing another board later keeps the current sheet if it shows that board and otherwise opens the first one that does. |
 | view, allowedViews | `pcb`, `schematic`, `3d`, `checks`, `copper`, `parts`, `guides`. The first supported allowed view is the default. Explicit unsupported requests show an explanation. Guide coordinates are normalized separately by axis. |
 | selected | Stable part or board-local net ID, for example `stage:upper` or `net:front:stage:middle`. References and aliases never identify objects. |
 | interaction | Optional booleans pan, zoom, select and path default to true. Selection disabled also blocks path picking. |

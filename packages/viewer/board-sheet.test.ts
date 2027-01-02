@@ -70,7 +70,7 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
       [{ board: "board:own", sheet: "own" }, "own"],
       [{ board: "board:own", sheet: "out" }, "out"],
       [{ board: "board:own", selected: "own:upper" }, "own"],
-      [{ board: "board:own", selected: "out:upper" }, "out"],
+      [{ board: "board:own", selected: "out:upper" }, "own"],
     ] as const) {
       const v = await open(t, browser, separate, { ...schematic, ...options });
       assert.equal(await v.sheet.inputValue(), expected, JSON.stringify(options));
@@ -173,12 +173,15 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
   await t.test("Parts puts the selected board first, sorts by reference and hides nothing", async t => {
     const data = await compile(revise(separateBoards(), (m, read) => {
       m.blocks[2].assignments = { tap: null };
+      // R2 precedes R10 on `out`.
+      m.blocks[1].refs = { ...m.blocks[1].refs, upper: "R10" };
       const { value, save } = read("boards/own/board.json");
       value.placements = value.placements.filter((p: { component: string }) => p.component !== "tap");
       save();
     }));
     // R1 and R2 are upper and lower, TP1 to TP3 are input, return and tap.
-    const rows = (...boards: string[]) => [...boards.flatMap(b => ["upper", "lower", "input", "return", "tap"]
+    const rows = (...boards: string[]) => [...boards.flatMap(b =>
+      [...(b === "out" ? ["lower", "upper"] : ["upper", "lower"]), "input", "return", "tap"]
       .map(id => b + ":" + id)).filter(id => id !== "own:tap"), "own:tap"];
     assert.equal(data.parts.find(p => p.id === "own:tap")!.board, null);
     const v = await open(t, browser, data, { board: "board:own", view: "parts" });

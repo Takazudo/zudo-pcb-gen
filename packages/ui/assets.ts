@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 
 // Reviewed Linux build. Inspect changed bytes and inputs before updating.
 const approved = new Map([
-  ["index.html","0c1512d01e7f696e22d0ce9ebfabed7e7793fc49cdc31536bfb1df4e5c29f4f5"],
-  ["offline.html","b932a38c42019080d70dfdda2310930e58cb2f3381443a8abd4a560216965e07"],
+  ["index.html","3a9734362e2cb3e897a3339ec3fb92320ef937aaa8fccb5b69d816098bc922ca"],
+  ["offline.html","48465432c04968483dfa4a78ee10a33d19b121b48daf176c6ef7da47a0907ad1"],
   ["assets/styles-a3681dcd.css","a3681dcdfd22417d82d9f6a2eb28ed4aaf4f3326b699b2cfc18be65a34b4c82e"],
-  ["assets/client/viewer-587000dd.js","587000dd7ad65a83620bb7203e0699c165aef069e36697a0cb3c3fd6ecc0db04"],
+  ["assets/client/viewer-f8efd104.js","f8efd10483539c53549f4e1bcc4ef9e1fb90478fa2ff2b498f9a28f6fad7da4b"],
 ]);
 
 export function verifyViewerAssets() {
