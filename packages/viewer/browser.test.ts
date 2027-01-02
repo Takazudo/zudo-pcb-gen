@@ -147,7 +147,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "d2b1cd1c2856c5f39ec972fada9d8940869cbb726ccad7925f0b7062db95331b");
+    "3313fb64564c2e76feaad9970d85bf0403fed8c2e3b2a284ee264d608e84da50");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -719,7 +719,68 @@ test("PCB references follow the board and leave copper interactive",async t=>{
     const root="/packages/viewer/";
     const {pcb}=await import(root+"render.ts"), {probe}=await import(root+"probe.ts");
     const panel=pcb(data,{...data.boards[0],models:[]},probe(data,""),new Set(),[]);
-    return panel.hasRefs || !!panel.drawing.querySelector("text");
+    return panel.total>0 || !!panel.drawing.querySelector("text");
   },small),false);
+  assert.deepEqual(errors,[]);
+});
+
+test("crowded PCB references use the free space and count what stays hidden",async t=>{
+  const {page,viewer,errors}=await keyboardHost(t,"pcb");
+  const {changed}=await import("../project/dogfood-examples.ts");
+  // Seven close rows of test points, all on one net.
+  const spots=Array.from({length:21},(_,i)=>({id:"p"+i,x:3+i%3*7,y:4+Math.floor(i/3)*2.6}));
+  const input=changed(d=>{
+    const point=d.circuit.components.find(c=>c.id==="tap")!;
+    d.circuit.components=spots.map((s,i)=>({...point,id:s.id,ref:"TP"+(i+1)}));
+    d.circuit.nets=[{...d.circuit.nets[0]!,terminals:spots.map(s=>({component:s.id,pin:"tip"}))}];
+    const net=d.circuit.nets[0]!.id, at=(x:number,y:number)=>[String(x),y.toFixed(1)];
+    const track=(id:string,start:string[],end:string[])=>({id,net,layer:"F.Cu",start,end,width:"0.3"});
+    d.layout.outline={start:["0","0"],end:["20","23"]};
+    d.layout.placements=spots.map(s=>({component:s.id,at:at(s.x,s.y),clockwise:0}));
+    d.layout.vias=[];
+    d.layout.segments=spots.flatMap((s,i)=>[...(i%3<2?[track("h"+i,at(s.x,s.y),at(s.x+7,s.y))]:[]),
+      ...(i%3===0&&i<18?[track("v"+i,at(s.x,s.y),at(s.x,s.y+2.6))]:[])]);
+    d.circuit.constraints=[];
+    d.manifest.sheets=[];
+  });
+  const data=toView(await compileProject(await readProject(input.manifestBytes,input.resources)));
+  const labels=viewer.locator("svg text[data-ref]:visible"), toggle=viewer.getByRole("button",{name:"Refs",exact:true});
+  const note=viewer.locator(".zpg-stage>small"), stage=viewer.locator(".zpg-stage");
+  for (const width of [1440,390,340]) {
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(data=>{
+      window.a.dispose();
+      window.a=window.mount(document.getElementById("a")!,{data,view:"pcb",height:850});
+    },data);
+    await toggle.waitFor();
+    const shown=await labels.count();
+    if (width===1440) assert.equal(shown,spots.length);
+    else {
+      assert.ok(shown>0 && shown<spots.length);
+      const text=`${spots.length-shown} of ${spots.length} refs hidden`;
+      assert.equal(await note.innerText(),text);
+      assert.ok(await viewer.evaluate(v=>v.scrollWidth<=v.clientWidth));
+      const sizes=()=>stage.evaluate(s=>[s,s.querySelector(":scope>svg")!].map(e=>[e.clientWidth,e.clientHeight]));
+      const size=await sizes();
+      await toggle.click();
+      assert.equal(await note.count(),0);
+      // The note must not move the drawing, or both would change forever.
+      assert.deepEqual(await sizes(),size);
+      await toggle.press("Space");
+      assert.equal(await note.innerText(),text);
+      assert.deepEqual(await sizes(),size);
+      assert.ok(await toggle.evaluate(e=>e===document.activeElement));
+    }
+    assert.ok(await labels.evaluateAll(rows=>rows.every((r,i)=>{
+      const b=r.getBoundingClientRect();
+      return [...r.closest("svg")!.querySelectorAll("[data-kind]"),...rows.slice(i+1)].every(o=>{
+        const a=o.getBoundingClientRect();
+        return a.left>=b.right || a.right<=b.left || a.top>=b.bottom || a.bottom<=b.top;
+      });
+    })));
+    for (let i=0;i<7;i++) await viewer.getByTitle("Zoom in").click();
+    assert.equal(await labels.count(),spots.length);
+    assert.equal(await note.isVisible(),false);
+  }
   assert.deepEqual(errors,[]);
 });

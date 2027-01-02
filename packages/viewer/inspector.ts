@@ -454,14 +454,26 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     } else {
       const panel=pcb(data,board!,selected,hidden,view==="copper"?route:[]);
       stage.append(panel.drawing);
-      if (view==="pcb" && panel.hasRefs) {
+      if (view==="pcb" && panel.total) {
         const toggle=button("Refs",()=>{
           prefs.refs=!prefs.refs;
           render();
         },prefs.refs);
         tools.insertBefore(toggle,tools.children[2] ?? null);
-        if (prefs.refs) repaint=panel.repaint;
-        else panel.refs.remove();
+        // Crowded labels stay out. Say so on the drawing, where a changing
+        // count cannot wrap the toolbar and resize the stage again.
+        const missing=node("small");
+        stage.append(missing);
+        if (prefs.refs) repaint=()=>{
+          panel.repaint();
+          const rest=panel.hiddenRefs();
+          missing.textContent=`${rest} of ${panel.total} refs hidden`;
+          missing.hidden=!rest;
+        };
+        else {
+          panel.refs.remove();
+          missing.remove();
+        }
       } else panel.refs.remove();
     }
     transform();
