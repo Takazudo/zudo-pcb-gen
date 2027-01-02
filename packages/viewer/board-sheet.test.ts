@@ -78,6 +78,24 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
     }
     const none = await open(t, browser, separate, schematic);
     assert.equal(await none.sheet.inputValue(), "in", "no board opens the first sheet");
+
+    // `own` has two sheets and the circuit `out` has no board.
+    const partial = await compile(revise(separateBoards(), m => {
+      const [first, out] = m.sheets;
+      m.sheets = [first, out, { id: "one", parts: ["own:upper"] }, { id: "two", parts: ["own:tap"] }];
+      delete m.blocks[1].board;
+      m.boards = m.boards.filter((b: { id: string }) => b.id !== "out");
+    }));
+    for (const [options, scope, sheet] of [
+      [{ board: "board:own", selected: "own:tap" }, "board:own", "two"],
+      [{ selected: "own:tap" }, "board:own", "two"],
+      [{ selected: "out:upper" }, "", "out"],
+      [{ board: "board:own", selected: "out:upper" }, "board:own", "one"],
+    ] as const) {
+      const v = await open(t, browser, partial, { ...schematic, ...options });
+      assert.equal(await v.host.getAttribute("data-scope"), scope, JSON.stringify(options));
+      assert.equal(await v.sheet.inputValue(), sheet, JSON.stringify(options));
+    }
   });
 
   await t.test("a board change follows, and a manual sheet, Back and updates hold", async t => {

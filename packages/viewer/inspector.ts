@@ -619,8 +619,8 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
       if (requested && !scope) notice="Unknown or ambiguous board";
       const init=probe(data,location.id);
       if (!requested && init.design && !scope) location.scope="board:"+init.design;
-      // A selection on another board is refused below, so it has no say here.
-      const own=!location.scope || !init.design || init.design===design(location.scope);
+      // A selection outside the chosen board is refused below, so it has no say.
+      const own=!location.scope || init.design===design(location.scope);
       if (!options.sheet) location.sheet=(own && init.sheets[0]) || sheetFor(data,design(location.scope),location.sheet);
     } else {
       const retained=(scope:string)=>!scope || !!design(scope) &&
