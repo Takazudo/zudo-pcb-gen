@@ -82,7 +82,17 @@ export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<st
     text.textContent=part.ref;
     text.style.font="bold 14px monospace";
     refs.append(text);
-    return [{model,text}];
+    // A missing-model placeholder can be much smaller than the pads.
+    const [w,h]=model.size;
+    const rotated=model.angle%180000000!==0;
+    let halfWidth=mm(rotated?h:w)/2, halfHeight=mm(rotated?w:h)/2;
+    for (const pad of board.copper) {
+      if (pad.kind!=="pad" || !part.pins.some(p=>p.id===pad.pin)) continue;
+      const turned=pad.angle%180000000!==0;
+      halfWidth=Math.max(halfWidth,mm(Math.abs(pad.at[0]-model.at[0])+(turned?pad.height:pad.width)/2));
+      halfHeight=Math.max(halfHeight,mm(Math.abs(pad.at[1]-model.at[1])+(turned?pad.width:pad.height)/2));
+    }
+    return [{model,text,halfWidth,halfHeight}];
   });
   // Work in board mm, keeping type and gaps in screen pixels. Reconsider
   // crowded labels at each zoom level. Never cover a visible conductor.
@@ -97,12 +107,10 @@ export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<st
       const stroke=Number(group.querySelector("line,path")?.getAttribute("stroke-width") ?? 0)/2;
       return new DOMRect(box.x-stroke,box.y-stroke,box.width+2*stroke,box.height+2*stroke);
     });
-    for (const {model,text} of labels) {
+    for (const {model,text,halfWidth,halfHeight} of labels) {
       const [cx,cy]=model.at.map(mm) as [number,number];
       const box=text.getBBox(), dx=box.width/(2*scale)+gap, dy=box.height/(2*scale)+gap;
-      const [mw,mh]=model.size;
-      const rotated=model.angle%180000000!==0;
-      const sx=mm(rotated?mh:mw)/2+dx, sy=mm(rotated?mw:mh)/2+dy;
+      const sx=halfWidth+dx+1/scale, sy=halfHeight+dy+1/scale;
       text.style.visibility="hidden";
       for (const [a,b] of [[0,-sy],[0,sy],[-sx,0],[sx,0],[0,-sy-2*dy],[0,sy+2*dy]] as const) {
         const u=cx+a,v=cy+b;

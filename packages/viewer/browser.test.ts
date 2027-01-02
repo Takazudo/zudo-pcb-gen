@@ -147,7 +147,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "3217b09c10448f7320d4abc617f5895c2e620331fca57e78274a865dac9271ba");
+    "101d58924fc9534182d9b2a9bf44de6a4356a37cc127b26b0a25b610797e857c");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -711,8 +711,8 @@ test("PCB references follow the board and leave copper interactive",async t=>{
     assert.equal(await viewer.getAttribute("data-selected"),await pad.getAttribute("data-pick"));
     await pad.focus();
     await pad.locator(".zpg-ring").waitFor();
-    await viewer.getByTitle("Zoom in").click();
-    assert.ok(await labels.count()>0);
+    for (let i=0;i<7;i++) await viewer.getByTitle("Zoom in").click();
+    assert.equal(await labels.count(),data===small?3:5);
   }
   // Exercise the renderer alone. The current view reader requires a model per part.
   assert.equal(await page.evaluate(async data=>{
