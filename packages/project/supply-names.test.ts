@@ -3,10 +3,11 @@ import test from "node:test";
 import { example } from "../board-generator/examples.ts";
 import { generateBoard } from "../board-generator/index.ts";
 import { readCircuit } from "../circuit/index.ts";
-import { projectId, request, sourceId } from "../contracts/index.ts";
+import { objectId, projectId, request, sourceId } from "../contracts/index.ts";
 import { importProject } from "../kicad/index.ts";
 import { encode, ProjectError } from "./check.ts";
 import { changed, named, supplyNames, type Draft, type Input } from "./dogfood-examples.ts";
+import { localLabels } from "./compose.ts";
 import { compileProject, readProject, readView, toView } from "./index.ts";
 
 const compile = async ({ manifestBytes, resources }: Input) =>
@@ -99,6 +100,10 @@ test("equal names stay refused within a circuit and are never merged across bloc
   const labels = view.boards[0]!.names.map(n => n.name);
   assert.equal(new Set(labels).size, 6);
   assert.ok(labels.every(l => /^N\d+$/.test(l)), labels.join());
+
+  // A generated label never takes a name that the author already uses.
+  const nets = ["+12V", "+12V", "N0", "-12V", "12V"].map((name, i) => ({ ...view.nets[0]!, id: objectId("net:front:a:n" + i), name }));
+  assert.deepEqual([...localLabels(nets).values()], ["N1", "N2", "N0", "-12V", "12V"]);
 });
 
 test("unsafe and oversized names stay refused by both readers", async () => {
