@@ -1,0 +1,45 @@
+# Consumer finding fixtures
+
+Synthetic recipes for the open findings #82 to #86. They derive from the
+inventoried divider and contain no consumer project data.
+
+```sh
+npm ci --ignore-scripts
+CHROME_BIN=/path/to/chromium node tools/dogfood-repro.mjs
+```
+
+Add `--json` for a machine-readable record. Each line gives the expected and
+the observed behavior. `reproduced` means that the finding is still open and
+`expected` means that it is resolved or is a control case. A reproduced
+finding does not fail the run. A `note` marks a request that stays open by
+agreement, so a correct fix leaves that line as it is. Exit 1 means that the run itself broke.
+
+| Finding | Recipe in `packages/project/dogfood-examples.ts` |
+| --- | --- |
+| #82 messages | `mistakes`, one change each to a valid project |
+| #83 board, sheet and parts | `separateBoards`, one circuit, board and sheet per ID |
+| #84 labels in the PCB view | `separateBoards`, looks for drawn references or values |
+| #85 warnings | `cautions`, valid boards with one questionable item |
+| #86 supply names | `supplyNames`, display names on the unchanged net ID |
+
+The neighboring test covers only what stays true after a fix. Move a case
+into a regression test with the pull request that resolves it.
+
+## Agreed compatibility
+
+Each fix has its own pull request and keeps these existing results.
+
+- #83: the initial sheet, an explicit `sheet` and a manual sheet choice stay
+  as documented in [viewer options](viewer-api.md). Only changing the board
+  prefers a sheet of that board. Parts lists the selected board first and
+  keeps all others. Board and part order are not part of this fix.
+- #85: warnings are information and never manufacturing rules. Nearby copper
+  of different nets is reported only for a distance that the author sets.
+- #86: existing names keep their exact output. A leading digit or sign is
+  accepted where the name survives a round trip. Net IDs stay strict.
+
+## Source note for #82
+
+The circuit reader and the board generator already return a `remedy`.
+`ProjectError` in `packages/project/check.ts` keeps only message and code,
+so the existing hint is lost before it reaches the author.
