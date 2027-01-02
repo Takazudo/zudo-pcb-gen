@@ -17,23 +17,28 @@ finding does not fail the run. Exit 1 means that the run itself broke.
 | --- | --- |
 | #82 messages | `mistakes`, one change each to a valid project |
 | #83 board, sheet and parts | `separateBoards`, one circuit, board and sheet per ID |
-| #84 labels in the PCB view | `separateBoards`, counts text elements in the drawing |
+| #84 labels in the PCB view | `separateBoards`, looks for drawn references or values |
 | #85 warnings | `cautions`, valid boards with one questionable item |
 | #86 supply names | `supplyNames`, display names on the unchanged net ID |
 
 The neighboring test covers only what stays true after a fix. Move a case
 into a regression test with the pull request that resolves it.
 
-## Decisions needed before a fix
+## Agreed compatibility
 
-- #83: [viewer options](viewer-api.md) document that `sheet` defaults to the
-  first sheet, so following the board changes the documented default. A sheet
-  can also span boards, and a board can have no sheet of its own.
-- #83: boards are sorted by ID while reading. Keeping the declared order
-  changes the bytes of existing views that declare another order.
-- #85: the clearance limit needs a place in the author format.
-- #86: net names reach the generated KiCad files. Decide whether the name is
-  written as it is or derived from the ID.
-- #82: the circuit reader and the board generator already return a `remedy`.
-  `ProjectError` in `packages/project/check.ts` keeps only message and code,
-  so the existing hint is lost before it reaches the author.
+Each fix has its own pull request and keeps these existing results.
+
+- #83: the initial sheet, an explicit `sheet` and a manual sheet choice stay
+  as documented in [viewer options](viewer-api.md). Only changing the board
+  prefers a sheet of that board. Parts lists the selected board first and
+  keeps all others. Board and part order are not part of this fix.
+- #85: warnings are information and never manufacturing rules. Nearby copper
+  of different nets is reported only for a distance that the author sets.
+- #86: existing names keep their exact output. A leading digit or sign is
+  accepted where the name survives a round trip. Net IDs stay strict.
+
+## Source note for #82
+
+The circuit reader and the board generator already return a `remedy`.
+`ProjectError` in `packages/project/check.ts` keeps only message and code,
+so the existing hint is lost before it reaches the author.

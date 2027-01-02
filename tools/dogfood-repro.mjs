@@ -26,10 +26,13 @@ for (const {name,wanted,change} of mistakes) {
   record(82,name,"Names "+wanted.join(", "),diagnostic.code+" · "+said+(absent.length?" · absent "+absent.join(", "):""),!absent.length);
 }
 
-const baseline=(await compile(changed(()=>{}))).diagnostics.map(d=>d.code);
-for (const {name,change} of cautions) {
-  const extra=(await compile(changed(change))).diagnostics.map(d=>d.code).filter(c=>!baseline.includes(c));
-  record(85,name,"A warning",extra.join(", ") || "No notice",!!extra.length);
+const notice=d=>[d.severity,d.code,d.object].join(" ");
+const baseline=(await compile(changed(()=>{}))).diagnostics.map(notice);
+for (const {name,about,change} of cautions) {
+  const extra=(await compile(changed(change))).diagnostics.filter(d=>!baseline.includes(notice(d)));
+  // An unrelated or differently graded diagnostic does not resolve the finding.
+  const met=extra.some(d=>d.severity==="warning" && about.some(id=>d.object.split(":").includes(id)));
+  record(85,name,"A warning about "+about.join(" or "),extra.map(notice).join(", ") || "No notice",met);
 }
 for (const name of supplyNames) {
   const {diagnostic}=await attempt(named(name));
@@ -88,14 +91,22 @@ try {
   const page=await open(ordered,{board:"board:in",view:"parts"});
   const boards=await page.getByLabel("Board",{exact:true}).locator("option").evaluateAll(o=>o.map(x=>x.value).filter(Boolean));
   record(83,"board list order",ids.join(", "),boards.map(b=>b.slice(6)).join(", "),boards.join()===ids.map(i=>"board:"+i).join());
-  const first=(await partsOf(page))[0].split(":")[0];
-  const refs=ordered.parts.filter(p=>p.id.startsWith(first+":")).map(p=>p.ref);
+  // Read the order from the page and use the view only to name each ID.
+  const shown=await partsOf(page), first=shown[0].split(":")[0];
+  const refs=shown.filter(id=>id.startsWith(first+":")).map(id=>ordered.parts.find(p=>p.id===id).ref);
+  if (shown.length!==ordered.parts.length || refs.length!==5) throw Error("Unexpected Parts list");
   const sorted=refs.toSorted((a,b)=>a.localeCompare(b,"en",{numeric:true}));
   record(83,"part order",sorted.join(", "),refs.join(", "),refs.join()===sorted.join());
   await show(page,"pcb");
   await page.locator(".zpg-stage svg [data-kind=pad]").first().waitFor();
-  const labels=await page.locator(".zpg-stage svg text").count();
-  record(84,"PCB view","References or values",labels+" text elements",labels>0);
+  const board=await page.locator(".zpg-viewer").getAttribute("data-scope");
+  if (board!=="board:in") throw Error("Unexpected scope "+board);
+  // Tooltips and accessible names exist already. Only drawn text labels a part.
+  const drawn=await page.locator(".zpg-stage svg text").allTextContents();
+  const parts=ordered.parts.filter(p=>p.board==="in");
+  const labeled=parts.filter(p=>drawn.some(t=>t.split(/[^A-Za-z0-9.]+/).some(w=>w===p.ref || w===p.value)));
+  record(84,"PCB view","Reference or value of "+parts.map(p=>p.ref).join(", "),
+    drawn.length+" text elements, "+labeled.length+" of "+parts.length+" parts named",labeled.length===parts.length);
 } finally {
   await browser?.close();
   rmSync(temp,{recursive:true,force:true});

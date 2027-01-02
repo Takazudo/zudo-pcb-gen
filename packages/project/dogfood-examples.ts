@@ -74,14 +74,15 @@ export const mistakes: { name: string; wanted: string[]; change: (draft: Draft) 
 ];
 
 // Valid today and after any warning is added. Each isolates one notice (#85).
-export const cautions: { name: string; change: (draft: Draft) => void }[] = [
+// `about` lists the copper IDs that a useful warning can point to.
+export const cautions: { name: string; about: string[]; change: (draft: Draft) => void }[] = [
   // The spur starts in the input pad. Its end stops 0.01 mm before `stub`.
-  { name: "near-touching tracks", change: d => { d.layout.segments.push(
+  { name: "near-touching tracks", about: ["near", "stub"], change: d => { d.layout.segments.push(
     segment("spur", "supply", ["107", "71"], ["107", "84"]),
     segment("near", "supply", ["107", "84"], ["124.67", "84"])); } },
-  { name: "loose track", change: d => {
+  { name: "loose track", about: ["loose"], change: d => {
     d.layout.segments.push(segment("loose", "ground", ["105", "92"], ["115", "92"])); } },
-  { name: "via in pad", change: d => {
+  { name: "via in pad", about: ["inpad"], change: d => {
     d.layout.vias.push({ id: "inpad", net: "supply", at: ["107", "71"], diameter: "1", drill: "0.5" }); } },
 ];
 
