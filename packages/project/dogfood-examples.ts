@@ -73,18 +73,20 @@ export const mistakes: { name: string; wanted: string[]; change: (draft: Draft) 
     change: d => { diagonal(d); d.layout.placements.find(p => p.component === "tap")!.at = ["200", "87"]; } },
 ];
 
-// Valid today and after any warning is added. Each isolates one notice (#85).
+// Valid boards. Each isolates one notice that the author asks for (#85).
 // `about` lists the copper IDs that a useful warning can point to.
-export const cautions: { name: string; about: string[]; note?: string; change: (draft: Draft) => void }[] = [
+const ask = (d: Draft, notices: unknown) => { d.manifest.settings = { notices }; };
+export const cautions: { name: string; about: string[]; change: (draft: Draft) => void }[] = [
   // The spur starts in the input pad. Its end stops 0.01 mm before `stub`.
   { name: "near-touching tracks", about: ["near", "stub"],
-    note: "No notice is correct without a distance from the author. The fix adds that setting here",
-    change: d => { d.layout.segments.push(
+    change: d => { ask(d, { spacing: "0.1" }); d.layout.segments.push(
     segment("spur", "supply", ["107", "71"], ["107", "84"]),
     segment("near", "supply", ["107", "84"], ["124.67", "84"])); } },
   { name: "loose track", about: ["loose"], change: d => {
+    ask(d, { looseCopper: true });
     d.layout.segments.push(segment("loose", "ground", ["105", "92"], ["115", "92"])); } },
   { name: "via in pad", about: ["inpad"], change: d => {
+    ask(d, { viaInPad: true });
     d.layout.vias.push({ id: "inpad", net: "supply", at: ["107", "71"], diameter: "1", drill: "0.5" }); } },
 ];
 

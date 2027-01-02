@@ -111,7 +111,7 @@ export async function physical(project: Project, id: string, generation: Generat
 
 // Use the connectivity package's exact contact predicate. Rebuild all edges
 // on read so serialized groups cannot override the physical geometry.
-function surface(c: Copper) {
+export function surface(c: Copper) {
   const point = ([x,y]: XY) => ({ frame: "board" as const, x, y });
   if (c.kind === "via") return { shape: disk(point(c.at), c.diameter), bore: disk(point(c.at), c.drill), layer: null };
   if (c.kind === "pad") return { layer: "F.Cu", shape: rounded(point(c.at), c.width, c.height, c.angle,

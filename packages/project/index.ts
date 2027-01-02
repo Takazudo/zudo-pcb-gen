@@ -64,7 +64,7 @@ async function build(project: Project) {
       id, version: data.version, unresolved: data.nets.filter(n => "status" in n).map(n => n.id),
     })) : undefined;
   const view = await at(assembly ? origins.at(-1)! : origins[0]!, () =>
-    derive({ ...logical, sheets, inventory, boards: geometry, revision, links, assembly }, circuits));
+    derive({ ...logical, sheets, inventory, boards: geometry, revision, links, assembly, notices: project.notices }, circuits));
   return { boards, unassigned, ...(circuits && { logicalOnly }), view: freeze(view) };
 }
 

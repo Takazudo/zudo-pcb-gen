@@ -5,15 +5,17 @@ import { definitions, schematic } from "./identity.ts";
 import { check, lookup, unique } from "./check.ts";
 import type { Net, Part } from "./compose.ts";
 import { contacts, type BoardEntry, type Geometry } from "./physical.ts";
+import { notices as inspect, type Notices } from "./notices.ts";
 import type { Sheet } from "./read.ts";
 
 export type Base = {
   revision: Revision; parts: Part[]; nets: Net[]; ports: Port[]; links: Link[];
   sheets: Sheet[]; inventory: BoardEntry[]; boards: Geometry[]; assembly: Assembly | null;
+  notices?: Notices | undefined;
 };
 
-type Category = "intent" | "freshness" | "correspondence" | "continuity" | "models" | "assembly" | "external" | "assignment";
-type Finding = { category: Category; code: string; object: string; severity: "warning" | "info" | "error" };
+type Category = "intent" | "freshness" | "correspondence" | "continuity" | "models" | "assembly" | "external" | "assignment" | "copper";
+type Finding = { category: Category; code: string; object: string; severity: "warning" | "info" | "error"; peer?: ObjectId };
 
 export type CircuitIntent = { id: string; version: "1" | "2"; unresolved: string[] };
 
@@ -51,7 +53,7 @@ function sourceIntent(parts: Part[], circuits?: CircuitIntent[]) {
 }
 
 export function derive(base: Base, circuits?: CircuitIntent[]) {
-  const { revision, parts, ports, inventory, assembly } = base;
+  const { revision, parts, ports, inventory, assembly, notices } = base;
   const symbols = definitions(parts, base.nets);
   const unresolved = sourceIntent(parts, circuits);
   const nets: (Net & { status?: "unresolved" })[] = base.nets.map(n => {
@@ -106,6 +108,9 @@ export function derive(base: Base, circuits?: CircuitIntent[]) {
     report("correspondence", "matched", key, "info");
     const connected = contacts(b);
     for (const net of connected.nets) if (net.groups.length !== 1) report("continuity", "disconnected", net.id, "error");
+    // Peers name the second object. Board status never depends on a notice.
+    if (notices) for (const { state, object, peer } of inspect(b, connected.graph, notices))
+      diagnostics.push({ category: "copper", code: "project.copper." + state, object, severity: "warning", ...(peer && { peer }) });
     const available = b.models.filter(m => m.state === "envelope").length;
     const models = !available ? "missing" : available === b.models.length ? "envelopes" : "partial";
     report("models", models, key, models === "envelopes" ? "info" : "warning");
@@ -141,7 +146,8 @@ export function derive(base: Base, circuits?: CircuitIntent[]) {
   indexObjects(objects);
   const reverse = parts.map(part => ({ part: part.id, sheets: sheets.filter(s => s.parts.includes(part.id)).map(s => s.id),
     pins: part.pins.map(p => ({ pin: p.id, pads: pads.get(p.id) ?? [] })) }));
-  const data = { revision, parts: occurrences, symbols, signals, nets, sheets, inventory, boards, ports, links, assembly, objects, reverse, diagnostics };
+  const data = { revision, parts: occurrences, symbols, signals, nets, sheets, inventory, boards, ports, links, assembly, objects, reverse, diagnostics,
+    ...(notices && { notices }) };
   return circuits ? { version: 2 as const, circuits, ...data } : { version: 1 as const, ...data };
 }
 export type View = ReturnType<typeof derive>;

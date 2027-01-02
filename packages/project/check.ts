@@ -61,7 +61,7 @@ export function parse(input: Uint8Array | string, format?: "board-layout"): unkn
     if (token.startsWith('"') && /^\s*:/.test(text.slice(m.index + token.length))) {
       const key = JSON.parse(token) as string;
       // Keep unrecognised keys and their contents out of error output.
-      const field = /^(placements|segments|vias|at|start|end|outline|clockwise|width|stackup|thickness|drill|diameter|sheets|title|version|boards|blocks|settings|models|size|instances|transform|translation|rotation|origin)$/.test(key) ? "." + key : "[?]";
+      const field = /^(placements|segments|vias|at|start|end|outline|clockwise|width|stackup|thickness|drill|diameter|sheets|title|version|boards|blocks|settings|models|size|instances|transform|translation|rotation|origin|notices|spacing|looseCopper|viaInPad)$/.test(key) ? "." + key : "[?]";
       check(!parent!.keys.has(key), parent!.path + field + " — Duplicate JSON key");
       parent!.keys.add(key);
       parent!.key = field;
@@ -83,11 +83,12 @@ export function parse(input: Uint8Array | string, format?: "board-layout"): unkn
 
 export function fields(value: unknown, required: string, optional = "", path = "$") {
   check(!!value && typeof value === "object" && !Array.isArray(value), path + " — Expected object");
-  const keys = required.split(" ");
+  const keys = required.split(" ").filter(Boolean);
   const allowed = new Set([...keys, ...optional.split(" ").filter(Boolean)]);
   const missing = keys.find(k => !Object.hasOwn(value, k));
   check(!missing && Object.keys(value).every(k => allowed.has(k)),
-    path + (missing ? "." + missing : "") + " — Expected fields " + required + (optional ? " and optional " + optional : ""));
+    path + (missing ? "." + missing : "") + " — Expected " +
+    [required && "fields " + required, optional && "optional " + optional].filter(Boolean).join(" and "));
   return value as Record<string, unknown>;
 }
 

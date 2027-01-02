@@ -30,11 +30,11 @@ for (const {name,wanted,change} of mistakes) {
 
 const notice=d=>[d.severity,d.code,d.object].join(" ");
 const baseline=(await compile(changed(()=>{}))).diagnostics.map(notice);
-for (const {name,about,note,change} of cautions) {
+for (const {name,about,change} of cautions) {
   const extra=(await compile(changed(change))).diagnostics.filter(d=>!baseline.includes(notice(d)));
   // An unrelated or differently graded diagnostic does not resolve the finding.
   const met=extra.some(d=>d.severity==="warning" && about.some(id=>d.object.split(":").includes(id)));
-  record(85,name,"A warning about "+about.join(" or "),extra.map(notice).join(", ") || "No notice",met,note);
+  record(85,name,"A warning about "+about.join(" or "),extra.map(notice).join(", ") || "No notice",met);
 }
 for (const name of supplyNames) {
   const {view,diagnostic}=await attempt(named(name));

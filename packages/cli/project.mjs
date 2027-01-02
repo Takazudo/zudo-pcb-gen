@@ -115,7 +115,8 @@ export async function inspect(input, ticket) {
           const block = project.blocks.find(b => b.id === net.sources[0].split(":")[0]);
           return { ...d, file: paths.get("circuit:" + block.circuit) };
         }
-        const board = view.boards.find(b => "board:" + b.id === d.object || b.nets.some(n => n.id === d.object));
+        const board = view.boards.find(b => "board:" + b.id === d.object || b.nets.some(n => n.id === d.object) ||
+          b.copper.some(c => c.id === d.object));
         const file = board ? paths.get("board:" + board.id) :
           d.category === "assembly" && paths.has("assembly") ? "assembly.json" : "zpg.json";
         return { ...d, file };

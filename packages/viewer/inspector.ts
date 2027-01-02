@@ -313,7 +313,7 @@ export function inspector(host:HTMLElement, options:Options, reload:()=>void) {
     } else {
       panel.append(node("p","Partial checks · File snapshot only · External tests not run"));
       for (const d of data.diagnostics) {
-        const label=[d.category,d.code.split(".").at(-1),d.object].join(" · ");
+        const label=[d.category,d.code.split(".").at(-1),d.object,...(d.peer ? [d.peer] : [])].join(" · ");
         const target=probe(data,d.object);
         if (target.valid) {
           const view=target.net && !target.net.status?"copper":"schematic";

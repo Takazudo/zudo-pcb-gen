@@ -27,7 +27,13 @@ export const schemas = {
     sheets: list(record({ id: scope, parts: list(string, 256, 1) }, { title: string }), 64),
   }, {
     assembly: { const: "assembly.json" }, links: list(record({ id, ...pair.properties }), 128),
-    settings: record({ models: list(record({ part: string, library: string, size: vector }), 256) }),
+    settings: { ...record({}, {
+      models: list(record({ part: string, library: string, size: vector }), 256),
+      notices: { ...record({}, {
+        spacing: { ...mm, description: "Exact decimal millimetres, above 0 and up to 10" },
+        looseCopper: { const: true }, viaInPad: { const: true },
+      }), minProperties: 1 },
+    }), minProperties: 1 },
   })),
   board: schema(record({
     version, outline: bounds, stackup: record({ layers: { const: ["F.Cu", "B.Cu"] }, thickness: mm }),

@@ -163,6 +163,35 @@ character limit. Keep immutable IDs when changing labels, references or paths.
   on the front surface. Missing or mismatched envelopes use placeholders.
   The board distinguishes missing, partial and full envelope coverage. No CAD
   assets are fetched.
+- Optional `settings.notices` asks for [copper notices](#copper-notices).
+
+`settings` needs at least one of these two entries.
+
+### Copper notices
+
+Nothing is checked unless the author asks for it. There is no default distance.
+
+```json
+"settings": { "notices": { "spacing": "0.2", "looseCopper": true, "viaInPad": true } }
+```
+
+Use any one or more of the three. They apply to every board of the project.
+
+| Entry | Diagnostic | Reported when |
+| --- | --- | --- |
+| `spacing`, decimal mm above 0 and up to 10 | `project.copper.near` | Copper of two different nets on the same layer is closer than this distance. Exactly this distance is not reported. Vias count on both layers, pads on the front. |
+| `looseCopper: true` | `project.copper.loose` | Connected tracks and vias reach no pad at all. Each such group is reported once, with its first ID. |
+| `viaInPad: true` | `project.copper.via-in-pad` | The drilled hole of a via overlaps or touches a pad. |
+
+Each notice is a warning with the copper ID in `object`. `peer` holds the second
+copper or pad ID. A board lists up to 256 near pairs. Further pairs add
+one `project.copper.more-near` for the board. Notices never change contact
+groups, the validation status or `--strict`. Shorts, open nets and copper
+outside the outline stay errors as before. A notice, or the lack of one,
+is not a design rule check and says nothing about manufacturing or safety.
+
+The view keeps the request in `notices`, with `spacing` in nm, and `readView`
+recomputes the results. A view without the request has neither.
 
 ### Electrical identity
 

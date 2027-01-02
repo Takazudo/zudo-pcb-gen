@@ -1,6 +1,7 @@
 import { readCircuit, readProjectCircuit, sha256 } from "../circuit/index.ts";
 import { projectId, request, revision, sourceId, type Origin, type Request } from "../contracts/index.ts";
 import { readAssembly, readLink, vector } from "./assembly.ts";
+import { readNotices } from "./notices.ts";
 import { ProjectError, at, byId, check, fields, freeze, id, list, match, member, parse, ref, scope, title, unique } from "./check.ts";
 
 function block(input: unknown) {
@@ -49,7 +50,9 @@ function manifest(input: unknown) {
   for (const rows of [circuits, boards, blocks, sheets, links]) unique(rows.map(r => r.id), "declaration");
   unique(circuits.map(c => c.file), "resource");
   check(m.assembly === undefined || m.assembly === "assembly.json", "Unsupported assembly resource");
-  const settings = m.settings === undefined ? {} : fields(m.settings, "models");
+  const settings = m.settings === undefined ? {} : fields(m.settings, "", "models notices", "$.settings");
+  check(m.settings === undefined || Object.keys(settings).length, "$.settings — Expected models or notices");
+  const notices = "notices" in settings ? readNotices(settings.notices, "$.settings.notices", true) : undefined;
   const models = list("models" in settings ? settings.models : [], 256, v => {
     const model = fields(v, "part library size");
     const size = vector(model.size, true);
@@ -58,7 +61,7 @@ function manifest(input: unknown) {
   });
   unique(models.map(x => x.part), "model");
   const version: 1 | 2 = m.version;
-  return { version, product, circuits, boards, blocks, sheets, links, assembly: m.assembly, models };
+  return { version, product, circuits, boards, blocks, sheets, links, assembly: m.assembly, models, ...(notices && { notices }) };
 }
 
 function copy(input: Uint8Array | undefined, source: string) {
