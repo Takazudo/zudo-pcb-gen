@@ -657,3 +657,69 @@ test("desktop composition installs its picker on the manual viewer",async t=>{
   await page.locator("#title").filter({hasText:"Synthetic folder"}).waitFor();
   assert.match(await page.locator("footer").innerText(),/Watch · Read only/);
 });
+
+test("PCB references follow the board and leave copper interactive",async t=>{
+  const {page,viewer,errors}=await keyboardHost(t,"pcb");
+  const {separateBoards}=await import("../project/dogfood-examples.ts");
+  const {example}=await import("../board-generator/examples.ts");
+  const input=divider(), {circuit,layout}=example("parallel");
+  const source=JSON.parse(new TextDecoder().decode(circuit));
+  source.project="divider";
+  source.components.push({...source.components[0],id:"extra",ref:"R12345"});
+  source.nets.forEach((n:{terminals:{component:string;pin:string}[]})=>
+    n.terminals.push({...n.terminals[0]!,component:"extra"}));
+  input.resources.set("circuits/divider.json",encode(source));
+  input.resources.set("boards/front/board.json",encode({...layout,
+    placements:[...layout.placements,{component:"extra",at:["76","90"],clockwise:90}]}));
+  const ids=["in","out","hit","own"];
+  const compile=async({manifestBytes,resources}:typeof input)=>toView(await compileProject(await readProject(manifestBytes,resources)));
+  const small=await compile(input), four=await compile(separateBoards(ids));
+  const labels=viewer.locator("svg text[data-ref]:visible"),toggle=viewer.getByRole("button",{name:"Refs"});
+  for (const width of [390,1440]) for (const theme of ["light","dark"] as const) for (const data of [small,four]) {
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(({data,theme})=>{
+      window.a.dispose();
+      window.a=window.mount(document.getElementById("a")!,{data,theme,view:"pcb",board:"board:"+data.boards[0]!.id,height:850});
+    },{data,theme});
+    await toggle.waitFor();
+    for (const board of data===small?["front"]:ids) {
+      if (data===four) await viewer.getByLabel("Board",{exact:true}).selectOption("board:"+board);
+      const expected=data.parts.filter(p=>p.board===board).map(p=>p.id+"="+p.ref).sort();
+      assert.deepEqual(await labels.evaluateAll(rows=>rows.map(r=>r.getAttribute("data-ref")+"="+r.textContent).sort()),expected);
+      assert.ok(await labels.evaluateAll(rows=>rows.every((r,i)=>{
+        const b=r.getBoundingClientRect(),s=r.closest("svg")!.getBoundingClientRect();
+        const clear=(o:Element)=>{
+          const a=o.getBoundingClientRect();
+          return a.left>=b.right || a.right<=b.left || a.top>=b.bottom || a.bottom<=b.top;
+        };
+        return [...r.closest("svg")!.querySelectorAll("[data-kind]")].every(clear) &&
+          getComputedStyle(r).pointerEvents==="none" && b.height>=11 && b.width>0 &&
+          b.left>=s.left && b.right<=s.right && b.top>=s.top && b.bottom<=s.bottom &&
+          rows.slice(i+1).every(clear);
+      })));
+    }
+    assert.ok(await viewer.evaluate(v=>v.scrollWidth<=v.clientWidth));
+    const name="refs-"+width+"-"+theme+"-"+(data===small?"small":"four");
+    await shots(page,name);
+    await toggle.click();
+    assert.equal(await labels.count(),0);
+    await shots(page,name+"-off");
+    await toggle.press("Space");
+    assert.equal(await toggle.getAttribute("aria-pressed"),"true");
+    const pad=viewer.locator("[data-kind=pad]").first();
+    await pad.click();
+    assert.equal(await viewer.getAttribute("data-selected"),await pad.getAttribute("data-pick"));
+    await pad.focus();
+    await pad.locator(".zpg-ring").waitFor();
+    await viewer.getByTitle("Zoom in").click();
+    assert.ok(await labels.count()>0);
+  }
+  // Exercise the renderer alone. The current view reader requires a model per part.
+  assert.equal(await page.evaluate(async data=>{
+    const root="/packages/viewer/";
+    const {pcb}=await import(root+"render.ts"), {probe}=await import(root+"probe.ts");
+    const panel=pcb(data,{...data.boards[0],models:[]},probe(data,""),new Set(),[]);
+    return panel.hasRefs || !!panel.drawing.querySelector("text");
+  },small),false);
+  assert.deepEqual(errors,[]);
+});
