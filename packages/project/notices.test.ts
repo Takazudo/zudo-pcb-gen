@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 // The CLI host is plain JavaScript without declarations.
 // @ts-expect-error
 import { capture, inspect, openRoot } from "../cli/project.mjs";
+import { nm } from "../contracts/index.ts";
 import { ProjectError } from "./check.ts";
 import { cautions, changed, type Draft, type Input } from "./dogfood-examples.ts";
 import { twoBoard } from "./examples.ts";
+import { notices } from "./notices.ts";
 import { compileProject, readProject, readView, toView, type View } from "./index.ts";
 
 const compile = async ({ manifestBytes, resources }: Input) =>
@@ -113,6 +117,12 @@ test("notices are deterministic, bounded and apply to every board", async () => 
   const crowd = (rows: number) => (d: Draft) => { for (let i = 0; i < rows; i++) for (const [net, from, to] of
     [["ground", "102", "103"], ["supply", "104", "105"]] as const)
     d.layout.segments.push(track({ id: net + i, net, from, to, y: String(80 + i * 0.5) })); };
+  // Exactly 256 pairs leave nothing out.
+  const board = (await project(undefined, crowd(16))).boards[0]!;
+  const tracks = { ...board, copper: board.copper.filter(c => /:(ground|supply)\d+$/.test(c.id)) };
+  const exact = notices(tracks, board.graph, { spacing: nm(20_000_000) });
+  assert.equal(exact.length, 256);
+  assert.ok(exact.every(n => n.state === "near"));
   const limit = found(await project({ spacing: "10" }, crowd(17)));
   assert.equal(limit.filter(n => n.startsWith("near ")).length, 256);
   assert.deepEqual(limit.filter(n => !n.startsWith("near ")), ["more-near board:front"]);
@@ -133,6 +143,7 @@ test("a setting that asks for nothing or is unclear is refused", async () => {
     await assert.rejects(project(notices), (e: ProjectError) => e instanceof ProjectError && e.message.includes(path),
       JSON.stringify(notices));
   }
+  await assert.rejects(project({ spacing: 0.2 }), /spacing — Expected a decimal mm string, received number 0\.2/);
   await assert.rejects(compile(changed(d => { d.manifest.settings = {}; })), /\$\.settings — Expected models or notices/);
   assert.deepEqual((await project({ spacing: "10" })).notices, { spacing: 10_000_000 });
 });
@@ -154,7 +165,7 @@ test("existing refusals stay errors with every notice switched on", async () => 
   assert.deepEqual(found(open), [], "copper that reaches a pad is not loose");
 });
 
-test("a view cannot add, drop or change a notice", async () => {
+test("a view with notices that disagree with its request is refused", async () => {
   const view = await compile(changed(cautions[0]!.change));
   const forge = (change: (v: any) => void) => {
     const copy = JSON.parse(JSON.stringify(view));
@@ -168,6 +179,11 @@ test("a view cannot add, drop or change a notice", async () => {
     (v: any) => { delete v.notices; }, (v: any) => { v.notices.spacing = 1000; },
     (v: any) => { v.notices.spacing = "0.1"; }, (v: any) => { v.notices = {}; },
   ]) assert.throws(forge(change), ProjectError);
+  // Nothing was found here, so only the request itself can be wrong.
+  const quiet = await project({ spacing: "0.1" });
+  for (const notices of [null, {}, { spacing: null }, { spacing: "0.1" }, { spacing: 0 }, { spacing: -1 },
+    { spacing: 10_000_001 }, { looseCopper: false }, { clearance: 1 }])
+    assert.throws(() => readView({ ...quiet, notices }), /\$\.notices/, JSON.stringify(notices));
 });
 
 test("the CLI names the board file and keeps the project valid", async (t: TestContext) => {
@@ -183,4 +199,15 @@ test("the CLI names the board file and keeps the project valid", async (t: TestC
   assert.deepEqual(report.diagnostics.filter((d: { category: string }) => d.category === "copper"), [{
     category: "copper", code: "project.copper.near", severity: "warning", file: "boards/front/board.json",
     object: "board:front:segment:near", peer: "board:front:segment:stub" }]);
+  const numeric = JSON.parse(new TextDecoder().decode(manifestBytes));
+  numeric.settings.notices.spacing = 0.2;
+  const other = mkdtempSync(join(tmpdir(), "notices-"));
+  t.after(() => rmSync(other, { recursive: true }));
+  writeFileSync(join(other, "zpg.json"), JSON.stringify(numeric));
+  const refused = (await inspect(capture(openRoot(other)))).report;
+  assert.equal(refused.status, "invalid");
+  assert.equal(refused.diagnostics[0].message, "$.settings.notices.spacing — Expected a decimal mm string, received number 0.2");
+  const main = fileURLToPath(new URL("../cli/main.mjs", import.meta.url));
+  const text = execFileSync(process.execPath, [main, "validate", "--strict"], { cwd: dir, encoding: "utf8" });
+  assert.ok(text.includes("boards/front/board.json project.copper.near board:front:segment:near board:front:segment:stub\n"), text);
 });

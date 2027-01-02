@@ -73,7 +73,8 @@ export function parse(input: Uint8Array | string, format?: "board-layout"): unkn
       stack.push({ path, keys: new Set(), index: token === "[" ? 0 : -1, key: "" });
     } else if (/^-?\d/.test(token) && (!/^-?\d+$/.test(token) || !Number.isSafeInteger(Number(token)))) {
       const coordinate = format === "board-layout" &&
-        /^\$\.((placements|vias)\[\d+\]\.at|(segments\[\d+\]|outline)\.(start|end))\[[01]\]$/.test(path);
+        /^\$\.((placements|vias)\[\d+\]\.at|(segments\[\d+\]|outline)\.(start|end))\[[01]\]$/.test(path) ||
+        path === "$.settings.notices.spacing";
       throw new ProjectError(path + (coordinate ? " — Expected a decimal mm string, received number " + token.slice(0,32)
         : " — Expected safe integer"));
     }

@@ -96,7 +96,8 @@ export function capture(root) {
       }
     }
   } catch (error) {
-    issue = error.file ? error : problem("project.manifest", "zpg.json", "Check JSON and resource declarations");
+    issue = error.file ? error : problem("project.manifest", "zpg.json",
+      error.diagnostic?.message ?? "Check JSON and resource declarations");
   }
   const fingerprint = hash(JSON.stringify([issue, [...bytes].map(([key, data]) => [key, hash(data)])]));
   return { product, paths, bytes, issue, fingerprint };
