@@ -29,10 +29,11 @@ into a regression test with the pull request that resolves it.
 
 Each fix has its own pull request and keeps these existing results.
 
-- #83: the initial sheet, an explicit `sheet` and a manual sheet choice stay
+- #83, resolved: the initial sheet, an explicit `sheet` and a manual sheet choice stay
   as documented in [viewer options](viewer-api.md). Only changing the board
   prefers a sheet of that board. Parts lists the selected board first and
-  keeps all others. Board and part order are not part of this fix.
+  keeps all others. The regression test is `packages/viewer/board-sheet.test.ts`.
+  Board and part order are not part of this fix.
 - #85: warnings are information and never manufacturing rules. Nearby copper
   of different nets is reported only for a distance that the author sets.
 - #86: existing names keep their exact output. A leading digit or sign is

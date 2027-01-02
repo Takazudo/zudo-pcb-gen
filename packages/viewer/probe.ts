@@ -12,6 +12,15 @@ export function scopes(data: ProjectView) {
   ];
 }
 
+// Changing the board keeps a sheet that already shows it. Otherwise take the
+// first one in sheet order, which can be shared. The reader puts every part on
+// a sheet, so the fallback only covers a scope without a design.
+export function sheetFor(data: ProjectView, design: string | undefined, current: string) {
+  const local = new Set<string>(data.parts.filter(p => p.board === design).map(p => p.id));
+  const showing = data.sheets.filter(s => s.parts.some(id => local.has(id)));
+  return (showing.find(s => s.id === current) ?? showing[0])?.id ?? current;
+}
+
 // A design-local ID only has physical meaning together with the chosen scope.
 // Never look up a pin, a net or an assembly occurrence by its visible label.
 export function probe(data: ProjectView, id: string) {
