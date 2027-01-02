@@ -37,10 +37,10 @@ export type Previous = Readonly<{
 
 function failure(ticket: Request, error: unknown, origin?: Origin): Result<Generation> {
   if (!(error instanceof InvalidBoard)) throw error;
-  return { ok: false, request: ticket, diagnostics: [{
-    severity: "error", code: error.code, message: error.message, remedy: error.remedy,
-    ...(origin && { origin }),
-  }] };
+  const diagnostic = ({ code, message, remedy }: InvalidBoard): Diagnostic => ({
+    severity: "error", code, message, remedy, ...(origin && code !== "board.layout" && { origin }),
+  });
+  return { ok: false, request: ticket, diagnostics: [diagnostic(error), ...error.related.map(diagnostic)] };
 }
 
 function snapshotLayout<T extends Layout | readonly Placement[]>(layout: T): T {
