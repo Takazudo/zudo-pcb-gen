@@ -149,6 +149,23 @@ test("choosing a board opens its sheet and lists its parts first", { timeout: 60
     assert.equal(await v.sheet.inputValue(), "front", "the same design is no board change");
   });
 
+  await t.test("a Checks board button follows, and a picked part keeps its own sheet", async t => {
+    const data = await compile(revise(separateBoards(), m => {
+      const [first, , own] = m.sheets;
+      m.sheets = [first, { id: "first", parts: ["out:upper"] }, { id: "second", parts: ["out:tap"] }, own];
+    }));
+    const v = await open(t, browser, data, { board: "board:in", view: "checks" });
+    await v.host.getByRole("button", { name: "correspondence · matched · board:own" }).click();
+    assert.equal(await v.host.getAttribute("data-scope"), "board:own");
+    await v.show("schematic");
+    assert.equal(await v.sheet.inputValue(), "own");
+    await v.show("parts");
+    await v.host.locator('.zpg-stage [data-object="out:tap"]').click();
+    assert.equal(await v.host.getAttribute("data-scope"), "board:out");
+    assert.equal(await v.sheet.inputValue(), "second");
+    assert.ok((await v.drawn()).includes("out:tap"));
+  });
+
   await t.test("Parts puts the selected board first and hides nothing", async t => {
     const data = await compile(revise(separateBoards(), (m, read) => {
       m.blocks[2].assignments = { tap: null };
