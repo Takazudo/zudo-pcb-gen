@@ -37,7 +37,7 @@ export function schematic(data:ProjectView, sheet:ProjectView["sheets"][number],
   return renderCircuit({parts,nets},signal?.id,false,cursor,selected.part?.id);
 }
 
-export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string[]) {
+export function pcb(data:ProjectView, board:Board, selected:Probe, hidden:Set<string>, path:string[]) {
   const [x,y] = board.start, w = board.end[0]-x, h = board.end[1]-y;
   const drawing = svg("svg",{viewBox:[x-w*.06,y-h*.06,w*1.12,h*1.12].map(mm).join(" "),
     "aria-label":"PCB · "+mm(w)+" × "+mm(h)+" mm"});
@@ -73,7 +73,57 @@ export function pcb(board:Board, selected:Probe, hidden:Set<string>, path:string
     group.onblur=()=>group.querySelector(".zpg-ring")?.remove();
     drawing.append(group);
   }
-  return drawing;
+  const refs=svg("g",{"pointer-events":"none",fill:"#fff","text-anchor":"middle","dominant-baseline":"central"});
+  drawing.append(refs);
+  const labels=board.models.flatMap(model=>{
+    const part=data.parts.find(p=>p.id===model.part && p.board===board.id);
+    if (!part) return [];
+    const text=svg("text",{"data-ref":part.id});
+    text.textContent=part.ref;
+    text.style.font="bold 14px monospace";
+    refs.append(text);
+    // A missing-model placeholder can be much smaller than the pads.
+    const [w,h]=model.size;
+    const rotated=model.angle%180000000!==0;
+    let halfWidth=mm(rotated?h:w)/2, halfHeight=mm(rotated?w:h)/2;
+    for (const pad of board.copper) {
+      if (pad.kind!=="pad" || !part.pins.some(p=>p.id===pad.pin)) continue;
+      const turned=pad.angle%180000000!==0;
+      halfWidth=Math.max(halfWidth,mm(Math.abs(pad.at[0]-model.at[0])+(turned?pad.height:pad.width)/2));
+      halfHeight=Math.max(halfHeight,mm(Math.abs(pad.at[1]-model.at[1])+(turned?pad.width:pad.height)/2));
+    }
+    return [{model,text,halfWidth,halfHeight}];
+  });
+  // Work in board mm, keeping type and gaps in screen pixels. Reconsider
+  // crowded labels at each zoom level. Never cover a visible conductor.
+  let previous=0;
+  function repaint() {
+    const scale=drawing.getScreenCTM()?.a;
+    if (!scale || scale===previous || !labels.length) return;
+    previous=scale;
+    const gap=6/scale;
+    const occupied=Array.from(drawing.querySelectorAll<SVGGElement>("g[data-kind]"),group=>{
+      const box=group.getBBox();
+      const stroke=Number(group.querySelector("line,path")?.getAttribute("stroke-width") ?? 0)/2;
+      return new DOMRect(box.x-stroke,box.y-stroke,box.width+2*stroke,box.height+2*stroke);
+    });
+    for (const {model,text,halfWidth,halfHeight} of labels) {
+      const [cx,cy]=model.at.map(mm) as [number,number];
+      const box=text.getBBox(), dx=box.width/(2*scale)+gap, dy=box.height/(2*scale)+gap;
+      const sx=halfWidth+dx+1/scale, sy=halfHeight+dy+1/scale;
+      text.style.visibility="hidden";
+      for (const [a,b] of [[0,-sy],[0,sy],[-sx,0],[sx,0],[0,-sy-2*dy],[0,sy+2*dy]] as const) {
+        const u=cx+a,v=cy+b;
+        if (u-dx<mm(x) || v-dy<mm(y) || u+dx>mm(x+w) || v+dy>mm(y+h) ||
+            occupied.some(r=>u+dx>r.left && u-dx<r.right && v+dy>r.top && v-dy<r.bottom)) continue;
+        text.setAttribute("transform",`translate(${u} ${v}) scale(${1/scale})`);
+        text.style.visibility="visible";
+        occupied.push(new DOMRect(u-dx,v-dy,2*dx,2*dy));
+        break;
+      }
+    }
+  }
+  return {drawing,refs,repaint,hasRefs:labels.length>0};
 }
 
 // The guide is deliberately normalized per axis. Draw all wires below all
