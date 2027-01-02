@@ -1,7 +1,8 @@
+import { silkMarks } from "../scene/silk.ts";
 import { digest, projectId, request, revision, sourceId, type Origin, type Request } from "../contracts/index.ts";
 import { importProject, type Board, type Files } from "../kicad/index.ts";
 import type { Identity } from "../kicad/model.ts";
-import { compareParts, importedForInspection, pairBoard } from "../schematic-layout/source.ts";
+import { compareParts, importedForInspection, isMountingPlaceholder, pairBoard } from "../schematic-layout/source.ts";
 import { readAssembly } from "./assembly.ts";
 import { check, encode, fields, id, list, match, parse, ProjectError, scope, unique } from "./check.ts";
 import { checkAssembly, checksum, inspectionBoard, readPortable } from "./portable.ts";
@@ -14,8 +15,9 @@ export function inspectionManifest(input: unknown) {
   check(m.version === 3, "Expected inspection manifest");
   const product = projectId(id(m.product));
   const boards = list(m.boards, 6, row => {
-    const b = fields(row, "id stem", "pcb schematic netlist prepared");
+    const b = fields(row, "id stem", "pcb schematic netlist prepared silk");
     const design = scope(b.id);
+    check(b.silk === undefined || b.silk === true, "Expected explicit silk opt-in");
     const stem = match(b.stem, /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
     const base = "boards/" + design + "/" + stem;
     const file = (role: string, suffix: string, hash: unknown) => ({
@@ -24,12 +26,12 @@ export function inspectionManifest(input: unknown) {
     check((b.schematic === undefined) === (b.netlist === undefined), "Supply a schematic and matching export together");
     if (b.prepared !== undefined) {
       check(b.pcb === undefined && b.schematic === undefined, "Ambiguous inspection input");
-      return { design, stem, prepared: true, files: [file("prepared", ".json", b.prepared)] };
+      return { design, stem, prepared: true, silk:!!b.silk, files: [file("prepared", ".json", b.prepared)] };
     }
     const files = [file("board", ".kicad_pcb", b.pcb)];
     if (b.schematic !== undefined)
       files.push(file("sheet", ".kicad_sch", b.schematic), file("export", ".net", b.netlist));
-    return { design, stem, prepared: false, files };
+    return { design, stem, prepared: false, silk:!!b.silk, files };
   }, 1);
   unique(boards.map(b => b.design), "board");
   const assembly = m.assembly === undefined ? null : readAssembly(m.assembly, true);
@@ -53,6 +55,7 @@ async function convert(ticket: Request, row: ReturnType<typeof inspectionManifes
     const data = fields(parse(read(0)), "version board");
     const b = inspectionBoard(data.board);
     check(data.version === 1 && b.id === design && b.correspondence === "board-only", "Wrong prepared board");
+    check(row.silk || !b.silk.length, "Silk requires explicit approval");
     origin(0, "prepared", "1");
     return b;
   }
@@ -67,7 +70,9 @@ async function convert(ticket: Request, row: ReturnType<typeof inspectionManifes
   warnings.add("models-unavailable");
   warnings.add("continuity-not-run");
   if (board.zones.length) warnings.add("stored-fill-freshness-unknown");
-  for (const layer of board.omittedPolygons.layers) warnings.add("omitted." + layer);
+  const silk = row.silk ? silkMarks(project.documents.get(stem + ".kicad_pcb")!.root) : null;
+  for (const layer of board.omittedPolygons.layers)
+    if (!silk || !layer.endsWith(".SilkS") || silk.omitted.has(layer)) warnings.add("omitted." + layer);
   const key = (item: Identity) => {
     check(item.id || item.origin.span, "Missing object identity");
     return design + ":" + (item.id ?? "span:" + item.origin.span![0]);
@@ -91,8 +96,11 @@ async function convert(ticket: Request, row: ReturnType<typeof inspectionManifes
       if (sheet.powerFlags?.length) warnings.add("power-markers-excluded");
       const refs = new Map(board.footprints.map(fp => [fp.ref,fp]));
       const logical = new Map(sheet.nets.map(n => [n.id,net(n.name)]));
+      // Single-sheet source IDs contain a sheet path digest. Scope the
+      // native UUID to this design without exceeding the opaque ID limit.
+      const symbol = (id: string) => design + ":symbol:" + id.split(":").at(-1);
       for (const part of sheet.parts) {
-        parts.push({ id: design + ":" + part.id, footprint: key(refs.get(part.ref)!), pins: part.pins.map(p => ({
+        parts.push({ id: symbol(part.id), footprint: key(refs.get(part.ref)!), pins: part.pins.map(p => ({
           id: design + ":" + p.id, number: p.number, net: logical.get(p.net)!,
           occurrences: (p.occurrences ?? [p.id]).map(k => design + ":" + k),
           pads: pairs.onBoard(p).map(key),
@@ -101,13 +109,14 @@ async function convert(ticket: Request, row: ReturnType<typeof inspectionManifes
     } catch { throw new ProjectError("Unverified single-sheet export or board terminal mismatch"); }
   }
   return inspectionBoard({
-    id: design, thickness: board.thickness, warnings: [...warnings],
+    id: design, silk:silk?.marks ?? [], thickness: board.thickness, warnings: [...warnings],
     correspondence: files.length === 3 ? "terminal-match" : "board-only", nets, parts,
     footprints: board.footprints.map(f => ({
       id: key(f), ref: f.ref ?? "", value: f.value ?? "", layer: f.layer, at: xy(f.anchor), angle: f.angle,
+      placeholder: isMountingPlaceholder(f),
       mechanical: !!f.pads.length && f.pads.every(p => p.type === "np_thru_hole" && !p.pin && !p.net),
       pads: f.pads.map(p => ({
-        id: key(p), number: p.pin, net: net(p.net), type: p.type, shape: p.shape, layers: p.layers,
+        id: key(p), number: p.pin, net: net(p.net), type: p.type, shape: p.padstack ? "unsupported" : p.shape, layers: p.layers,
         at: xy(p.centre), angle: p.angle, width: p.width, height: p.height, drill: drill(p.drill),
         ratio: p.roundRectRatio ?? null,
       })),

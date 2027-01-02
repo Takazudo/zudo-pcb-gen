@@ -18,6 +18,7 @@ export type Options = {
   theme?: "auto"|"dark"|"light";
   height?: number|string;
   load?: "visible"|"manual"|"eager";
+  expected?: Revision;
   fullscreen?: { href:string; revision:Revision };
   subscribe?: (notify:(revision:Revision)=>void)=>()=>void;
 };
@@ -31,6 +32,11 @@ export function mount(root:HTMLElement, options:Options) {
   host.style.height=typeof options.height==="number" ? options.height+"px" : options.height ?? "36rem";
   root.append(host);
   let disposed=false, serial=0;
+  // A subscription announces a required source revision, including retries.
+  // Explicit update() supplies its own snapshot and does not read that source.
+  let required:Revision|undefined;
+  let openedInspection=false;
+  const pin=options.expected && {...options.expected};
   let pending:AbortController|undefined;
   let observer:IntersectionObserver|undefined;
   let unsubscribe:(()=>void)|undefined;
@@ -73,11 +79,17 @@ export function mount(root:HTMLElement, options:Options) {
       return;
     }
     if (ticket!==serial) return;
-    if (expected && !sameRevision(data.revision,expected)) return fail("Revision mismatch");
+    const initial=data.version===3 && !openedInspection && !expected ? options.fullscreen?.revision : undefined;
+    if ((pin && !sameRevision(data.revision,pin)) || (expected && !sameRevision(data.revision,expected)) ||
+        (initial && !sameRevision(data.revision,initial))) return fail("Revision mismatch");
     message.remove();
     if (data.version===3) {
       current?.dispose();
-      current=inspection(host,options,data,()=>void load());
+      const settings={...options};
+      // An ID can be reused by a different object in a replacement snapshot.
+      if (openedInspection) delete settings.selected;
+      current=inspection(host,settings,data,()=>void load());
+      openedInspection=true;
     } else {
       if (current && "update" in current) current.update(data);
       else {
@@ -97,7 +109,7 @@ export function mount(root:HTMLElement, options:Options) {
     cancel();
     return accept(data);
   }
-  async function load(expected?:Revision) {
+  async function load() {
     if (disposed) return;
     if (options.src===undefined) return update(options.data);
     cancel();
@@ -109,7 +121,7 @@ export function mount(root:HTMLElement, options:Options) {
       if (ticket!==serial) return;
       if (!response.ok) return fail("Load failed");
       const bytes=new Uint8Array(await response.arrayBuffer());
-      if (ticket===serial) await accept(bytes,expected);
+      if (ticket===serial) await accept(bytes,required);
     } catch {
       if (ticket===serial) fail("Load failed");
     } finally {
@@ -135,7 +147,10 @@ export function mount(root:HTMLElement, options:Options) {
   if (options.subscribe && options.src) {
     try {
       unsubscribe=options.subscribe(revision=>{
-        if (serial && !disposed && revision && typeof revision.manifest==="string") void load({...revision});
+        if (serial && !disposed && revision && typeof revision.manifest==="string") {
+          required={...revision};
+          void load();
+        }
       });
     } catch (error) { dispose(); throw error; }
   }

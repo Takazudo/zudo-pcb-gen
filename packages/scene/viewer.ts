@@ -164,7 +164,8 @@ export async function checkScene(page:Page, shot:(name:string)=>Promise<void>) {
   const status=page.locator("#stage [role=status]");
   await load(panel(["B.Cu","F.Mask","B.SilkS"].map(layer=>
     `(gr_poly (pts (xy 1 1) (xy 4 2) (xy 3 6)) (fill solid) (layer "${layer}"))`).join("")));
-  await status.getByText(/Board polygons omitted · B.Cu, F.Mask, B.SilkS/).waitFor();
+  await status.getByText(/Board polygons omitted · B.Cu, F.Mask/).waitFor();
+  assert.doesNotMatch(await status.innerText(),/B.SilkS/);
   await shot("scene-artwork");
   await load(Buffer.from("interrupted"));
   await page.getByText(/Stale · Invalid/).waitFor();

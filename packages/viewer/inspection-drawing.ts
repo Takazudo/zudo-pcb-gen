@@ -45,6 +45,18 @@ function face(width:number,height:number,radius:number,fill:string,offset?:XY|nu
 const tint=(layer:string)=>layer==="F.Cu"?"#e77b5d":layer==="B.Cu"?"#559ad8":"#ae83cf";
 const transform=(xy:XY,angle:number)=>"translate("+point(xy)+") rotate("+mm(angle)+")";
 
+function silk(parent:SVGGElement,board:InspectionBoard,layer:string) {
+  for (const mark of board.silk) {
+    if (layer && !mark.layer.startsWith(layer[0]!+".")) continue;
+    const color=mark.layer==="F.SilkS"?"var(--ink)":"var(--accent)";
+    parent.append(svg(mark.points.length===2?"polyline":"polygon",{
+      points:mark.points.map(point).join(" "),fill:mark.solid?color:"none",
+      stroke:mark.width?color:"none","stroke-width":mm(mark.width),"fill-rule":"evenodd","pointer-events":"none",
+      "data-silk":mark.layer,
+    }));
+  }
+}
+
 export function layoutBoard(board:InspectionBoard,highlight:Set<string>,layer:string,anchors:boolean) {
   const body=svg("g");
   let omitted=0;
@@ -79,20 +91,26 @@ export function layoutBoard(board:InspectionBoard,highlight:Set<string>,layer:st
     if (anchors && !f.mechanical && visible([f.layer])) body.append(svg("path",{"data-pick":f.id,transform:transform(f.at,f.angle),
       d:"M-.55 0H.75L.38 -.32M0 -.55V.55",fill:"none",stroke:highlight.has(f.id)?"var(--focus)":"var(--accent)","stroke-width":.15}));
     for (const p of f.pads) {
-      if (!visible(p.layers)) continue;
+      const copper=p.layers.find(name=>name.endsWith(".Cu") && visible([name]));
+      if (!copper && !p.drill) continue;
       const group=svg("g",{"data-pick":p.id,transform:transform(p.at,p.angle)});
       const ratio=p.shape==="oval" || p.shape==="circle" ? .5 : p.shape==="rect"?0:
         p.shape==="roundrect" && p.ratio!==null?Number(p.ratio):NaN;
-      if (p.type==="np_thru_hole" && p.drill) {
+      // A drill remains visible even if a padstack cannot be represented
+      // or if there is no copper flash on the selected layer.
+      if (p.shape==="unsupported" && copper) omitted++;
+      if (!copper || p.type==="np_thru_hole" || p.shape==="unsupported") {
+        if (!p.drill) continue;
         group.setAttribute("stroke",highlight.has(p.id)?"var(--focus)":"var(--muted)");
         group.setAttribute("stroke-width",".1");
       } else if (Number.isFinite(ratio) && ratio>=0 && ratio<=.5)
-        group.append(face(p.width,p.height,ratio*Math.min(p.width,p.height),color(p.id,p.layers[0]!),p.drill?.offset));
+        group.append(face(p.width,p.height,ratio*Math.min(p.width,p.height),color(p.id,copper),p.drill?.offset));
       else omitted++;
       if (p.drill) group.append(face(p.drill.width,p.drill.height,Math.min(p.drill.width,p.drill.height)/2,"var(--bg)"));
       body.append(group);
     }
   }
+  if (anchors && (!layer || layer==="F.Cu" || layer==="B.Cu")) silk(body,board,layer);
   for (const e of board.outlines) {
     const d=edge(e);
     if (!d) {omitted++;continue;}
@@ -137,6 +155,7 @@ export function wireframe(board:InspectionBoard,t:Transform|null,yaw:number,high
       plane.append(svg("path",{"data-pick":f.id,transform:transform(f.at,f.angle),
         d:"M-.5 -.4H.3L.8 0L.3 .4H-.5Z",fill:highlight.has(f.id)?"var(--focus)":tint(f.layer)}));
     }
+    silk(plane,board,board.thickness===null?"":z?"F.Cu":"B.Cu");
     group.append(plane);
   }
   return {body:group,omitted};

@@ -17,7 +17,7 @@ export async function probePair() {
     ["boards/input/probe.net",nets], ["boards/output/probe.kicad_pcb",pcb],
   ]);
   const boards = [
-    {id:"input",stem:"probe",pcb:await checksum(pcb),schematic:await checksum(sheet),netlist:await checksum(nets)},
+    {id:"input",stem:"probe",silk:true,pcb:await checksum(pcb),schematic:await checksum(sheet),netlist:await checksum(nets)},
     {id:"output",stem:"probe",pcb:await checksum(pcb)},
   ];
   const instances = boards.map(({id},i) => ({id:"slot"+i, design:id,

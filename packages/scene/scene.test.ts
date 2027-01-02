@@ -183,7 +183,9 @@ test("only omitted root polygons contribute artwork notices, preserving contours
   for (const layers of [["F.Mask"],["B.SilkS"],["B.Cu","F.Cu","In1.Cu","F.Mask","B.Mask","F.SilkS","B.SilkS"]]) {
     const art = layers.map(layer=>`(gr_poly (pts (xy 6 5) (xy 7 6) (xy 6 7)) (fill solid) (layer "${layer}"))`).join("");
     const scene = await read(panel(silk+fill+art.repeat(3)));
-    assert.deepEqual(scene.warnings,[...plain.warnings,"Board polygons omitted · "+layers.join(", ")]);
+    const missing = layers.filter(l=>!l.endsWith(".SilkS"));
+    assert.deepEqual(scene.warnings,[...plain.warnings,...(missing.length?["Board polygons omitted · "+missing.join(", ")]:[])]);
+    assert.equal(scene.silkPolygons.length,3*(layers.length-missing.length));
     assert.notEqual(scene.zones[0]!.origin.hash,plain.zones[0]!.origin.hash);
     assert.deepEqual(scene.zones[0]!.fills,plain.zones[0]!.fills);
     for (const field of ["outline","cutouts","silk","pads","traces"] as const)
@@ -231,4 +233,15 @@ test("explicit, missing and hidden models take precedence over plated hole infer
   const hidden = await read(source.replace('"bushing.step"','"bushing.step" (hide yes)'));
   assert.deepEqual(hidden.models,[]);
   assert.deepEqual(hidden.warnings,[]);
+});
+
+test("a rear solid triangle coexists with the rear line and unsupported strokes stay disclosed",async()=>{
+  const shapes = '(gr_line (start 1 1)(end 9 1)(stroke(width 0.2)(type solid))(layer "B.SilkS"))' +
+    '(gr_poly (pts (xy 2 3)(xy 7 3)(xy 4 6))(fill solid)(layer "B.SilkS"))';
+  const scene = await read(panel(shapes));
+  assert.equal(scene.silk[0]?.side,-1);
+  assert.deepEqual(scene.silkPolygons,[{side:-1,width:0,solid:true,points:[[2,3],[7,3],[4,6]]}]);
+  assert.deepEqual(scene.warnings,[]);
+  const skipped = await read(panel(shapes.replace("(fill solid)","(fill hatch)")));
+  assert.deepEqual(skipped.warnings,["Board polygons omitted · B.SilkS"]);
 });

@@ -11,7 +11,7 @@ export type Land = {
 };
 export type Footprint = {
   id: string; ref: string; value: string; layer: string; at: XY; angle: number;
-  mechanical: boolean; pads: Land[];
+  mechanical: boolean; placeholder: boolean; pads: Land[];
 };
 export type InspectionBoard = {
   id: string; thickness: number | null; warnings: string[];
@@ -25,6 +25,7 @@ export type InspectionBoard = {
   vias: { id: string; net: string; at: XY; layers: string[]; diameter: number; drill: Drill; type: string }[];
   zones: { id: string; net: string; layers: string[]; keepout: boolean; outlines: XY[][];
     fills: { layer: string; points: XY[] }[] }[];
+  silk: import("../scene/silk.ts").Mark[];
   outlines: { id: string; kind: string; points: XY[] }[];
 };
 export type InspectionView = {

@@ -30,7 +30,7 @@ function drill(v: unknown) {
 // Validate the physical inventory independently of the conversion path.
 // Neither repeated labels nor coincident positions are object identities.
 export function inspectionBoard(input: unknown): InspectionBoard {
-  const b = fields(input, "id thickness warnings correspondence nets footprints parts traces vias zones outlines");
+  const b = fields(input, "id thickness warnings correspondence nets footprints parts traces vias zones outlines silk");
   const board = scope(b.id);
   if (b.thickness !== null) dimension(b.thickness);
   unique(list(b.warnings, 64, token), "warning");
@@ -55,8 +55,9 @@ export function inspectionBoard(input: unknown): InspectionBoard {
   let padBudget = 4096, vertexBudget = 200000, pinBudget = 2048;
   const terminals = new Map<string, Map<string, { net: string; pads: Set<string> }>>();
   const references = new Set<string>();
+  let placeholder = false;
   list(b.footprints, 1024, v => {
-    const f = fields(v, "id ref value layer at angle mechanical pads");
+    const f = fields(v, "id ref value layer at angle mechanical placeholder pads");
     const owner = key(f.id);
     const ref = label(f.ref);
     label(f.value);
@@ -90,7 +91,13 @@ export function inspectionBoard(input: unknown): InspectionBoard {
       return false;
     });
     check(f.mechanical === (!!holes.length && holes.every(Boolean)), "Invalid mechanical classification");
-    if (!f.mechanical) {
+    check(typeof f.placeholder === "boolean", "Missing mounting evidence");
+    if (f.placeholder) {
+      check(f.mechanical && ref === "REF**" && !references.has(ref) &&
+        /:footprint:board:[a-f0-9-]{36}$/.test(owner), "Invalid mounting placeholder");
+      placeholder = true;
+    } else {
+      check(!placeholder || ref !== "REF**", "Ambiguous mounting reference");
       check(ref.trim() && !references.has(ref), "Ambiguous electrical reference");
       references.add(ref);
     }
@@ -140,6 +147,13 @@ export function inspectionBoard(input: unknown): InspectionBoard {
       token(fill.layer); points(fill.points);
     });
   });
+  list(b.silk, 4096, v => {
+    const mark = fields(v,"layer width points solid");
+    check(mark.layer === "B.SilkS" || mark.layer === "F.SilkS", "Invalid silk layer");
+    const count = points(mark.points).length;
+    check(typeof mark.solid === "boolean" && count >= (mark.solid ? 3 : 2), "Invalid silk geometry");
+    number(mark.width, mark.solid ? 0 : 1, 1e9);
+  });
   list(b.outlines, 4096, v => {
     const edge = fields(v, "id kind points");
     key(edge.id); token(edge.kind); points(edge.points);
@@ -183,6 +197,9 @@ export async function readPortable(input: unknown) {
   const boards = list(copy.boards, 6, inspectionBoard, 1);
   checkAssembly(boards, copy.assembly === null ? null : readAssembly(copy.assembly, false));
   check(Array.isArray(copy.origins) && copy.origins.length <= 19, "Invalid resource inventory");
+  for (const row of copy.assembly?.instances ?? []) {
+    if (row.transform !== null) fields(row.transform, "origin translation rotation");
+  }
   const required = new Map([["manifest","inspection"]]);
   for (const b of boards) {
     const prepared = copy.origins.some(o => o.source === "prepared:" + b.id);

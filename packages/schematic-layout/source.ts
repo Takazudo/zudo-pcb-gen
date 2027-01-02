@@ -114,13 +114,17 @@ function readAssignments(project: Project, bytes: Uint8Array, maxSymbols: 256 | 
 
 // Only explicit board-only, unconnected holes may share a placeholder.
 // They remain on the native board, outside the electrical reference index.
+export function isMountingPlaceholder(fp: Board["footprints"][number]) {
+  return !!(fp.ref === "REF**" && !fp.path && fp.uuid && fp.id && fp.pads.length &&
+        ["board_only","exclude_from_pos_files","exclude_from_bom"].every(a => fp.attributes.includes(a)) &&
+        fp.pads.every(p => p.type === "np_thru_hole" && p.drill && !p.pin && !p.net));
+}
+
 function inventory(board: Board) {
   const components = new Map<string,Board["footprints"][number]>();
   const mechanical = new Set<ObjectId>();
   for (const fp of board.footprints) {
-    if (fp.ref === "REF**" && !fp.path && fp.uuid && fp.id && fp.pads.length &&
-        ["board_only","exclude_from_pos_files","exclude_from_bom"].every(a => fp.attributes.includes(a)) &&
-        fp.pads.every(p => p.type === "np_thru_hole" && p.drill && !p.pin && !p.net)) {
+    if (isMountingPlaceholder(fp) && fp.id && fp.ref) {
       if (mechanical.has(fp.id) || components.has(fp.ref)) throw Error("Ambiguous footprint identity");
       mechanical.add(fp.id);
       continue;

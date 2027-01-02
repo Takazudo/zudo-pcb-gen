@@ -147,7 +147,7 @@ test("staged ZFB browser package, offline and multi-mount cross-probing", {timeo
   // Review the generated browser bytes, license, templates and metadata
   // before changing these Linux staging inventory digests.
   assert.equal(createHash("sha256").update(read("assets.json")).digest("hex"),
-    "8ea1d9cd667d7ee1a4055f97b153b742fe257e5ea73d1ce6661293050727cda2");
+    "52c2d64b95c9c523d51a0c375901e94583b7110d6af3f82b6bab43044f96e26d");
   assert.equal(createHash("sha256").update(read("package.json")).digest("hex"),
     "5818bf5c7017eed7729250990e7b7dd8b38a323f3063406bb76af95ac192ce68");
   const index=JSON.parse(read("assets.json"));
@@ -608,7 +608,7 @@ async function races(page:Page,data:ProjectView) {
     const reload=controller.load();
     pending[2]!.resolve(Response.json(data));
     await reload;
-    const recovered=!root.innerText.includes("Stale");
+    const retryMismatch=root.innerText.includes("Revision mismatch");
     const late=controller.load();
     controller.update(data);
     pending[3]!.resolve(Response.json({version:99}));
@@ -621,9 +621,9 @@ async function races(page:Page,data:ProjectView) {
     await disposed;
     window.notify(data.revision);
     window.fetch=original;
-    return {clean,mismatch,recovered,ignored,aborted,unsubscribed,requests:pending.length,empty:!root.children.length};
+    return {clean,mismatch,retryMismatch,ignored,aborted,unsubscribed,requests:pending.length,empty:!root.children.length};
   },data);
-  assert.deepEqual(result,{clean:true,mismatch:true,recovered:true,ignored:true,aborted:3,unsubscribed:1,requests:5,empty:true});
+  assert.deepEqual(result,{clean:true,mismatch:true,retryMismatch:true,ignored:true,aborted:3,unsubscribed:1,requests:5,empty:true});
 }
 
 // Compose the real desktop frontend in isolation. No native process or files.

@@ -36,7 +36,7 @@ export function aperture([x,y,w,h,angle]:Shape,shape="oval") {
 
 export type Marker = {centre:{x:number;y:number};layers:readonly string[]};
 type XY = {x:number;y:number};
-export type Surface = Pick<Scene,"bounds"|"thickness"|"models"|"outline"|"zones"|"pads"|"silk"|"holes"> & {
+export type Surface = Pick<Scene,"bounds"|"thickness"|"models"|"outline"|"zones"|"pads"|"silk"|"silkPolygons"|"holes"> & {
   cutouts?:Scene["cutouts"];
   traces:readonly {layer:string;net:string;start:XY;end:XY;mid:XY|null;width:number}[]
 };
@@ -141,6 +141,14 @@ export function paint(ctx:CanvasRenderingContext2D, scene:Surface, camera:Camera
     const [x,y]=project([...line.start,z]),[u,v]=project([...line.end,z]);
     region((x+u)*scale/2,(y+v)*scale/2,(Math.abs(x-u)+line.width)*scale,(Math.abs(y-v)+line.width)*scale,true);
   }
+  for (const art of scene.silkPolygons) if (art.side===side) {
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    for (const point of art.points) {
+      const [u,v]=project([...point,z]);
+      left=Math.min(left,u); right=Math.max(right,u); top=Math.min(top,v); bottom=Math.max(bottom,v);
+    }
+    region((left+right)*scale/2,(top+bottom)*scale/2,(right-left+art.width)*scale,(bottom-top+art.width)*scale,true);
+  }
   const labels = new Set<string>();
   for (const model of scene.models) {
     if (!model.ref || model.side!==side || labels.has(model.ref)) continue;
@@ -205,6 +213,17 @@ export function paintLayer(ctx:CanvasRenderingContext2D,scene:Surface,outline:Pa
     ctx.strokeStyle="#f3faef";
     ctx.lineWidth=line.width;
     ctx.stroke();
+  }
+  for (const art of scene.silkPolygons) if (art.side===side) {
+    ctx.beginPath();
+    for (const [i,p] of art.points.entries()) {
+      if (!i) ctx.moveTo(...p);
+      else ctx.lineTo(...p);
+    }
+    ctx.closePath();
+    ctx.fillStyle=ctx.strokeStyle="#f3faef";
+    if (art.solid) ctx.fill("evenodd");
+    if (art.width) { ctx.lineWidth=art.width; ctx.stroke(); }
   }
   for (const hole of scene.holes) {
     const path=aperture(hole);

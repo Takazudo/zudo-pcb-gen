@@ -89,7 +89,7 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
         if (!["rect", "circle", "oval", "roundrect"].includes(shape) || one(pad, "padstack")) {
           warn(pad, "pad", "Complex pad retained. Do not use its bounding size for contact checks.");
         }
-        return { ...identity(pad), pin: value(pad), type: value(pad, 1), shape, net: net(pad),
+        return { ...identity(pad), padstack: !!one(pad,"padstack"), pin: value(pad), type: value(pad, 1), shape, net: net(pad),
           local, centre: absolute(anchor, local, angle), angle: orientation(placement),
           width: positive(value(size)), height: positive(value(size, 1)), drill: drill(pad),
           layers: layers(pad), roundRectRatio: optional(pad, "roundrect_rratio") };

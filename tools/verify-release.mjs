@@ -2,12 +2,14 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { probePair } from "../packages/project/inspection-example.ts";
+import { inspectProject } from "../packages/project/inspection.ts";
 import { packRelease, version } from "./pack-release.mjs";
 
 const exec = promisify(execFile);
@@ -101,11 +103,40 @@ mount(document.body, {src:"./view.json", data:{}});
 `);
     await exec(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
       "--strict", "--noEmit", "--module", "NodeNext", "api.ts"], options(cwd));
-    await exec(process.execPath, ["--input-type=module", "-e", api], options(cwd));
+    await exec(process.execPath, ["--input-type=module", "-e", api + `
+import { importProject } from "@takazudo/zudo-pcb-gen/kicad";
+import { inspectProject, readPortable } from "@takazudo/zudo-pcb-gen/project";
+if (![importProject, inspectProject, readPortable].every(f => typeof f === "function")) throw Error("Invalid project API");
+`], options(cwd));
     console.log("PASS", name, "create, install, uninstall, ci, validate, types and ESM");
     await npm(cwd, "run", "build");
     assert.equal(json(join(cwd, "dist/assets.json")).generator, cli + "@" + version);
     await checkDev(cwd, env);
+    if (name === "stack") {
+      const {manifestBytes,resources} = await probePair();
+      const expected = await inspectProject(manifestBytes,resources);
+      for (const [file,bytes] of resources) {
+        const dest = join(cwd,file);
+        mkdirSync(dirname(dest),{recursive:true});
+        writeFileSync(dest,bytes,{flag:"wx"});
+      }
+      writeFileSync(join(cwd,"zpg.json"),manifestBytes);
+      const zpg = (...args) => exec(join(cwd,"node_modules/.bin/zpg"),args,options(cwd));
+      const report = JSON.parse((await zpg("validate","--json")).stdout);
+      assert.equal(report.status,"incomplete");
+      assert.deepEqual(report.boards.map(b=>b.correspondence),["terminal-match","board-only"]);
+      await assert.rejects(zpg("validate","--strict"),{code:2});
+      await zpg("build");
+      const data = join(cwd,"dist/view.json");
+      assert.deepEqual(json(data),expected);
+      await checkDev(cwd,env);
+      const [file,bytes] = resources.entries().next().value;
+      assert.ok(readFileSync(join(cwd,file)).equals(bytes));
+      writeFileSync(join(cwd,file),"changed");
+      await assert.rejects(zpg("build"),{code:1});
+      assert.deepEqual(json(data),expected);
+      console.log("PASS inspection conversion, strict status, watch server and stale source refusal");
+    }
     await assert.rejects(npm(scratch, "create", cli + "@" + tag, name), /Target exists/);
     console.log("PASS", name, "build, dev, stop and existing target rejection");
   }

@@ -27,8 +27,26 @@ export function checkName(name: string) {
   return name;
 }
 
-function libraries(docs: Map<string, SourceForm>, diagnostics: Diagnostic[]) {
+type ImportOptions = { libraryAliases?: readonly { uri: string; target: string }[] };
+
+// Only match exact table strings outside the project's virtual root.
+// A binding cannot replace a normally resolvable project resource.
+function libraryBindings(entries: NonNullable<ImportOptions["libraryAliases"]>) {
+  if (!Array.isArray(entries) || entries.length > 4096) throw Error("Invalid library aliases");
+  const aliases = new Map<string,string>();
+  for (const {uri,target} of entries) {
+    if (typeof uri !== "string" || typeof target !== "string" ||
+        uri.length > 4096 || target.length > 4096 || !uri.startsWith("${KIPRJMOD}/../") ||
+        target.includes("$") || aliases.has(uri)) throw Error("Invalid or duplicate library alias");
+    checkName(uri.slice("${KIPRJMOD}/".length).replace(/^(\.\.\/)+/, ""));
+    aliases.set(uri,checkName(target));
+  }
+  return aliases;
+}
+
+function libraries(docs: Map<string, SourceForm>, diagnostics: Diagnostic[], aliases: ReadonlyMap<string,string>) {
   const result: Library[] = [];
+  const used = new Set<string>();
   for (const kind of ["symbol", "footprint"] as const) {
     const table = docs.get(kind === "symbol" ? "sym-lib-table" : "fp-lib-table");
     if (!table) continue;
@@ -38,7 +56,8 @@ function libraries(docs: Map<string, SourceForm>, diagnostics: Diagnostic[]) {
       if (names.has(name)) throw Error("Ambiguous library nickname");
       names.add(name);
       const members = new Map<string, Form>();
-      const relative = uri.replace(/^\$\{KIPRJMOD\}\//, "");
+      const target = aliases.get(uri);
+      const relative = target ?? uri.replace(/^\$\{KIPRJMOD\}\//, "");
       if (field(lib, "type") === "KiCad" && !one(lib, "disabled")) {
         if (kind === "symbol") {
           const file = docs.get(relative);
@@ -61,11 +80,17 @@ function libraries(docs: Map<string, SourceForm>, diagnostics: Diagnostic[]) {
           }
         }
       }
+      if (target) {
+        if (used.has(uri) || !members.size || !target.endsWith(kind === "symbol" ? ".kicad_sym" : ".pretty"))
+          throw Error("Ambiguous or unresolved library alias");
+        used.add(uri);
+      }
       if (!members.size) diagnostics.push({ code: "kicad.library", severity: "warning",
         message: "Library unresolved. Supply its approved local resources.", origin: table.origin });
       result.push({ name, kind, uri, members });
     }
   }
+  if (used.size !== aliases.size) throw Error("Unused library alias");
   return result;
 }
 
@@ -116,7 +141,8 @@ export type Sheet = ReturnType<typeof readSheet>;
 
 // Name is the root stem without an extension. The host supplies the complete
 // authorized resource set. No filesystem lookup, environment expansion or fetch.
-export async function importProject(ticket: Request, name: string, files: Files): Promise<Result<Project>> {
+export async function importProject(ticket: Request, name: string, files: Files,
+  options: ImportOptions = {}): Promise<Result<Project>> {
   const diagnostics: Diagnostic[] = [];
   const origins: Origin[] = [];
   const documents = new Map<string, SourceForm>();
@@ -124,6 +150,7 @@ export async function importProject(ticket: Request, name: string, files: Files)
   let origin: Origin | undefined;
   try {
     if (checkName(name).includes("/")) throw Error("Expected a root project name");
+    const aliases = libraryBindings(options.libraryAliases ?? []);
     let budget = 128 * 1024 * 1024;
     for (const bytes of files.values()) {
       budget -= bytes.byteLength;
@@ -161,7 +188,12 @@ export async function importProject(ticket: Request, name: string, files: Files)
     if (!pcb && !documents.has(schematic)) throw Error("No root board or schematic");
     // Include the root selection, even if two tops share exactly the same inventory.
     origins.push({ source: sourceId("selection"), hash: await hash(encode(name)), format: "root", formatVersion: "1" });
-    const libs = libraries(documents, diagnostics);
+    const libs = libraries(documents, diagnostics, aliases);
+    if (aliases.size) {
+      const bindings = [...aliases].sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+      origins.push({ source: sourceId("library-aliases"), hash: await hash(encode(JSON.stringify(bindings))),
+        format: "library-aliases", formatVersion: "1" });
+    }
     origin = pcb?.origin;
     const layout = pcb && board(pcb, diagnostics);
     const sheets: Sheet[] = [];

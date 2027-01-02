@@ -13,6 +13,33 @@ export const version = "0.1.0";
 const repository = "git+https://github.com/Takazudo/zudo-pcb-gen.git";
 const digest = (bytes, alg = "sha256", encoding = "hex") => createHash(alg).update(bytes).digest(encoding);
 const read = path => readFileSync(path, "utf8");
+// Keep this independent of staging and npm's implicit inclusions. Review
+// every change to the reachable modules and notices before updating it.
+const allowed = {
+  viewer: [
+    "LICENSE.zfb.txt", "README.md", "assets.json", "index.html", "mount.d.ts",
+    "mount.js", "offline.html", "package.json", "stage.d.ts", "stage.mjs", "viewer.css",
+  ],
+  cli: [
+    "README.md", "package.json",
+    "board-generator/index.js", "board-generator/layout.js", "board-generator/render.js",
+    "circuit/index.js", "circuit/schema.js",
+    "cli/build.mjs", "cli/dev.mjs", "cli/main.mjs", "cli/project.mjs",
+    "compiler/footprints.js", "compiler/index.js",
+    "connectivity/geometry.js", "connectivity/index.js", "connectivity/spatial.js",
+    "contracts/index.js", "contracts/units.js",
+    "kicad/board.js", "kicad/index.js", "kicad/model.js", "kicad/project.js",
+    "kicad/reports.js", "kicad/sexpr.js",
+    "project/assembly.js", "project/check.js", "project/compose.js", "project/identity.js",
+    "project/index.js", "project/inspection.js", "project/notices.js", "project/physical.js",
+    "project/portable.js", "project/read.js", "project/validate.js", "project/view.js",
+    "scene/index.js", "scene/outline.js", "scene/silk.js",
+    "schematic-layout/index.js", "schematic-layout/source.js",
+  ],
+  create: [
+    "README.md", "create.mjs", "divider.json", "package.json", "settings.mjs", "starter.md", "two-board.json",
+  ],
+};
 const declarations = `export type View = "pcb" | "schematic" | "3d" | "checks" | "copper" | "parts" | "guides";
 export interface Revision { project: string; epoch: number; sequence: number; manifest: string }
 export type Options = ({ src: string; data?: never } | { data: object; src?: never }) & {
@@ -25,6 +52,7 @@ export type Options = ({ src: string; data?: never } | { data: object; src?: nev
   theme?: "auto" | "dark" | "light";
   height?: number | string;
   load?: "visible" | "manual" | "eager";
+  expected?: Revision;
   fullscreen?: { href: string; revision: Revision };
   subscribe?: (notify: (revision: Revision) => void) => () => void;
 };
@@ -49,7 +77,7 @@ function prepare(key, cwd) {
   if (key === "viewer") {
     copyFileSync(new URL("../packages/pcb-stage/index.mjs", import.meta.url), path("stage.mjs"));
     write("mount.d.ts", declarations);
-    write("stage.d.ts", 'import type { Options } from "./mount.js";\nexport function stagePage(options: Omit<Options, "subscribe"> & ({src: string} | {data: object})): string;\n');
+    write("stage.d.ts", 'import type { Options } from "./mount.js";\nexport function stagePage(options: Options & { subscribe?: never }): string;\n');
     metadata.exports["./mount"] = { types: "./mount.d.ts", import: "./mount.js" };
     metadata.exports["./stage"] = { types: "./stage.d.ts", import: "./stage.mjs" };
     instructions = `Use the browser ESM entry with the matching project build. Import
@@ -62,6 +90,7 @@ options alongside the build assets. Keep LICENSE.zfb.txt with those
 assets. It contains the MIT notice for ZFB 10.2.1.`;
   } else if (key === "cli") {
     metadata.dependencies["@takazudo/zudo-pcb-viewer"] = version;
+    metadata.exports = { "./kicad": "./kicad/index.js", "./project": "./project/index.js" };
     const build = path("cli/build.mjs");
     const generator = name + "@0.0.0";
     assert.equal(read(build).split(generator).length, 2);
@@ -69,7 +98,11 @@ assets. It contains the MIT notice for ZFB 10.2.1.`;
     instructions = `Inside a project with zpg.json run \`npx zpg validate\`,
 \`npx zpg build\` and \`npx zpg dev\`. Stop the local server with Ctrl+C.
 Keep the viewer notice in dist. Review the displayed data before sharing.
-These tools perform no native verification or manufacturing checks.`;
+These tools perform no native verification or manufacturing checks.
+
+Node ESM consumers can import \`importProject\` from
+\`@takazudo/zudo-pcb-gen/kicad\` and \`inspectProject\` and \`readPortable\`
+from \`@takazudo/zudo-pcb-gen/project\`.`;
   } else {
     const starter = path("starter.md");
     const text = read(starter);
@@ -94,10 +127,13 @@ Original project code and synthetic examples retain their existing rights.
 No open source license is granted for those materials. Third-party notices
 apply to the respective components.
 `);
-  const files = readdirSync(cwd, { recursive: true, withFileTypes: true }).filter(f => !f.isDirectory()).map(f => {
+  const files = allowed[key].toSorted();
+  const staged = readdirSync(cwd, { recursive: true, withFileTypes: true }).filter(f => !f.isDirectory()).map(f => {
     assert(f.isFile());
     return join(f.parentPath, f.name).slice(cwd.length + 1);
   }).sort();
+  if (staged.length !== files.length || staged.some((file, i) => file !== files[i]))
+    throw Error("Unreviewed or missing files in " + key + " candidate");
   Object.assign(metadata, {
     version, repository: { type: "git", url: repository }, license: "UNLICENSED",
     engines: { node: ">=24.12 <25", npm: ">=11 <12" },

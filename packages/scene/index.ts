@@ -1,3 +1,4 @@
+import { silkMarks } from "./silk.ts";
 import { contours } from "./outline.ts";
 import { mmToNm, projectId, request, type Point } from "../contracts/index.ts";
 import { importProject, type Board, type Form } from "../kicad/index.ts";
@@ -90,7 +91,8 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   if (!board.thickness) warnings.add("Thickness assumed");
   if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
   if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
-  const omitted = board.omittedPolygons.layers;
+  const artwork = silkMarks(root);
+  const omitted = board.omittedPolygons.layers.filter(l => !l.endsWith(".SilkS") || artwork.omitted.has(l));
   if (omitted.length) warnings.add("Board polygons omitted · "+omitted.join(", "));
   const sides = [1,-1] as const;
   board.footprints.forEach((fp,index)=>{
@@ -134,22 +136,12 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
     for (const side of sides) pads.push({side,net:via.net,shape:"circle",open:false,
       size:[...xy(via.centre),mm(via.diameter),mm(via.diameter),0]});
   }
-  const silk = children(root,"gr_line").flatMap(n=>{
-    const layer = optional(n,"layer");
-    if (layer!=="F.SilkS" && layer!=="B.SilkS") return [];
-    try {
-      const end = (key:string):XY=>{
-        const p = need(n,key);
-        if (p.items.length!==2) throw Error("Invalid endpoint");
-        return [mm(mmToNm(value(p))),mm(mmToNm(value(p,1)))];
-      };
-      const width = need(one(n,"stroke")??n,"width");
-      const size = mm(mmToNm(value(width)));
-      if (width.items.length!==1 || size<=0) throw Error("Invalid width");
-      return [{side:layer==="F.SilkS"?1:-1,start:end("start"),end:end("end"),width:size}];
-    } catch {
-      throw Error("Invalid silk line · check endpoints and positive stroke width");
-    }
-  });
-  return {outline,cutouts,bounds,thickness,holes,pads,models,silk,traces:board.traces,zones:board.zones,warnings:[...warnings]};
+  const silk = [], silkPolygons = [];
+  for (const mark of artwork.marks) {
+    const points = mark.points.map(([x,y]):XY=>[mm(x),mm(y)]);
+    const side = mark.layer==="F.SilkS"?1:-1, width = mm(mark.width);
+    if (points.length===2) silk.push({side,width,start:points[0]!,end:points[1]!});
+    else silkPolygons.push({side,width,points,solid:mark.solid});
+  }
+  return {outline,cutouts,bounds,thickness,holes,pads,models,silk,silkPolygons,traces:board.traces,zones:board.zones,warnings:[...warnings]};
 }
