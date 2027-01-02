@@ -242,6 +242,10 @@ test("a rear solid triangle coexists with the rear line and unsupported strokes 
   assert.equal(scene.silk[0]?.side,-1);
   assert.deepEqual(scene.silkPolygons,[{side:-1,width:0,solid:true,points:[[2,3],[7,3],[4,6]]}]);
   assert.deepEqual(scene.warnings,[]);
+  const dashed = await read(panel(shapes.replace("(type solid)","(type dash)")));
+  assert.deepEqual(dashed.silk,[]);
+  assert.deepEqual(dashed.silkPolygons,scene.silkPolygons);
+  assert.deepEqual(dashed.warnings,["Silk lines omitted · B.SilkS"]);
   const skipped = await read(panel(shapes.replace("(fill solid)","(fill hatch)")));
   assert.deepEqual(skipped.warnings,["Board polygons omitted · B.SilkS"]);
 });

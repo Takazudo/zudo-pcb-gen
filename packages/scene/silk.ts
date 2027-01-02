@@ -9,6 +9,7 @@ export type Mark = {layer:string; points:XY[]; width:number; solid:boolean};
 export function silkMarks(root: Form) {
   const marks: Mark[] = [];
   const omitted = new Set<string>();
+  const omittedLines = new Set<string>();
   let budget = 50000;
   for (const node of children(root)) {
     if (node.tag !== "gr_line" && node.tag !== "gr_poly") continue;
@@ -25,8 +26,11 @@ export function silkMarks(root: Form) {
       const width = raw ? mmToNm(value(raw)) : 0;
       const solid = !line && optional(node,"fill") === "solid";
       if ((raw && raw.items.length !== 1) || width < 0 || (!solid && !width)) throw Error();
-      if (!line && (!["solid","none"].includes(optional(node,"fill") ?? "none") ||
-          !["solid","default"].includes(optional(stroke,"type") ?? "default"))) throw Error();
+      if (!["solid","default"].includes(optional(stroke,"type") ?? "default")) {
+        (line ? omittedLines : omitted).add(layer);
+        continue;
+      }
+      if (!line && !["solid","none"].includes(optional(node,"fill") ?? "none")) throw Error();
       const points = line ? [point(need(node,"start")),point(need(node,"end"))] :
         children(need(node,"pts")).map(p => {
           if (p.tag !== "xy") throw Error();
@@ -39,5 +43,5 @@ export function silkMarks(root: Form) {
       omitted.add(layer);
     }
   }
-  return {marks,omitted};
+  return {marks,omitted,omittedLines};
 }

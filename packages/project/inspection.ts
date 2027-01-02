@@ -71,6 +71,7 @@ async function convert(ticket: Request, row: ReturnType<typeof inspectionManifes
   warnings.add("continuity-not-run");
   if (board.zones.length) warnings.add("stored-fill-freshness-unknown");
   const silk = row.silk ? silkMarks(project.documents.get(stem + ".kicad_pcb")!.root) : null;
+  for (const layer of silk?.omittedLines ?? []) warnings.add("omitted." + layer);
   for (const layer of board.omittedPolygons.layers)
     if (!silk || !layer.endsWith(".SilkS") || silk.omitted.has(layer)) warnings.add("omitted." + layer);
   const key = (item: Identity) => {

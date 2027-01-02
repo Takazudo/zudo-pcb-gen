@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { cli, initializer } from "./pack-project.mjs";
 import { packViewer } from "./pack-viewer.mjs";
 
@@ -34,6 +35,15 @@ const allowed = {
     "project/index.js", "project/inspection.js", "project/notices.js", "project/physical.js",
     "project/portable.js", "project/read.js", "project/validate.js", "project/view.js",
     "scene/index.js", "scene/outline.js", "scene/silk.js",
+    "board-generator/index.d.ts", "board-generator/layout.d.ts",
+    "circuit/index.d.ts", "circuit/schema.d.ts", "compiler/index.d.ts",
+    "connectivity/geometry.d.ts", "connectivity/index.d.ts", "contracts/index.d.ts", "contracts/units.d.ts",
+    "kicad/board.d.ts", "kicad/index.d.ts", "kicad/model.d.ts", "kicad/project.d.ts",
+    "kicad/reports.d.ts", "kicad/sexpr.d.ts",
+    "project/assembly.d.ts", "project/check.d.ts", "project/compose.d.ts", "project/index.d.ts",
+    "project/inspection-types.d.ts", "project/inspection.d.ts", "project/notices.d.ts",
+    "project/physical.d.ts", "project/portable.d.ts", "project/read.d.ts", "project/validate.d.ts",
+    "project/view.d.ts", "scene/index.d.ts", "scene/silk.d.ts", "schematic-layout/source.d.ts",
     "schematic-layout/index.js", "schematic-layout/source.js",
   ],
   create: [
@@ -65,6 +75,31 @@ export function mount(root: HTMLElement, options: Options): Inspector;
 export function boot(root: HTMLElement, reference: HTMLElement, subscribe?: Options["subscribe"]): Inspector;
 `;
 
+// Emit the public declarations from the same modules as the packaged JS.
+// TypeScript needs a name for inferred branded keys across module boundaries.
+// Expose the alias only to this declaration pass, leaving runtime code alone.
+function cliTypes(cwd, write) {
+  const rootDir = fileURLToPath(new URL("../packages/", import.meta.url));
+  const options = {
+    target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, types: [],
+    declaration: true, emitDeclarationOnly: true, removeComments: true, allowImportingTsExtensions: true,
+    rootDir, outDir: cwd,
+  };
+  const host = ts.createCompilerHost(options);
+  const readSource = host.readFile;
+  host.readFile = path => {
+    const source = readSource(path);
+    return path === join(rootDir, "contracts/index.ts") ? source.replace("type Key<", "export type Key<") : source;
+  };
+  const program = ts.createProgram(["kicad/index.ts", "project/index.ts"].map(file => join(rootDir, file)), options, host);
+  const result = program.emit(undefined, (file, source) => {
+    const name = relative(cwd, file);
+    if (allowed.cli.includes(name)) write(name, source.replace(/"(\.{1,2}\/[\w/-]+)\.ts"/g, '"$1.js"'));
+  });
+  if (result.emitSkipped || result.diagnostics.length) throw Error("CLI declaration generation failed");
+}
+
 function prepare(key, cwd) {
   const path = name => join(cwd, name);
   const write = (name, contents) => writeFileSync(path(name), contents, { flag: "wx" });
@@ -90,7 +125,11 @@ options alongside the build assets. Keep LICENSE.zfb.txt with those
 assets. It contains the MIT notice for ZFB 10.2.1.`;
   } else if (key === "cli") {
     metadata.dependencies["@takazudo/zudo-pcb-viewer"] = version;
-    metadata.exports = { "./kicad": "./kicad/index.js", "./project": "./project/index.js" };
+    cliTypes(cwd, write);
+    metadata.exports = {
+      "./kicad": { types: "./kicad/index.d.ts", import: "./kicad/index.js" },
+      "./project": { types: "./project/index.d.ts", import: "./project/index.js" },
+    };
     const build = path("cli/build.mjs");
     const generator = name + "@0.0.0";
     assert.equal(read(build).split(generator).length, 2);

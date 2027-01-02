@@ -86,7 +86,7 @@ values and source hashes can themselves be sensitive. Model files, library
 bodies and native source bytes are excluded. Board-level silkscreen is
 excluded by default. Set `silk:true` on a design only after reviewing all
 its included artwork. Supported silk lines and solid or outlined polygons
-are drawn on their own side. Unsupported polygon layers retain a warning.
+are drawn on their own side. Unsupported polygon layers and line styles retain a warning.
 The synthetic example enables silk on just one design.
 
 Use [PcbStage](embedding.md) with a pinned `expected` revision and an
@@ -105,7 +105,9 @@ combined, with a 256 KiB manifest. Portable compact JSON is capped at
 4,096 vias and 200,000 combined polygon and outline vertices. A linked
 import checks at most 512 raw single-sheet symbols and 2,048 pin
 occurrences without laying out an authored circuit. The manual 256-symbol
-and 4 MiB graph limits remain. Cancellation is cooperative between
+and 4 MiB graph limits remain. The placed assembly allows 24,000 combined
+anchors, outline vertices and mechanical pads (including both planes)
+and 50,000 silk vertices, counting each occurrence. Cancellation is cooperative between
 conversion phases. Use an isolated worker with a deadline for hard
 interruption. Restart from the original verified inputs.
 

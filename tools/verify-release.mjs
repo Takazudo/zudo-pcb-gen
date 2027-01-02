@@ -93,21 +93,40 @@ async function verify() {
     await npm(cwd, "run", "validate");
     const api = `import { mount, boot } from "@takazudo/zudo-pcb-viewer/mount";
 import { stagePage } from "@takazudo/zudo-pcb-viewer/stage";
+import { importProject } from "@takazudo/zudo-pcb-gen/kicad";
+import { inspectProject, readPortable } from "@takazudo/zudo-pcb-gen/project";
+if (![importProject, inspectProject, readPortable].every(f => typeof f === "function")) throw Error("Invalid project API");
 if (typeof mount !== "function" || typeof boot !== "function" ||
     !stagePage({ src: "./view.json" }).includes("./mount.js")) throw Error("Invalid API");
 `;
     writeFileSync(join(cwd, "api.ts"), api + `
-mount(document.body, {src:"./view.json"}).dispose();
+import type { Files } from "@takazudo/zudo-pcb-gen/kicad";
+import type { InspectionView } from "@takazudo/zudo-pcb-gen/project";
+async function check(manifest: Uint8Array, resources: Files) {
+  const inspection: InspectionView = await inspectProject(manifest, resources);
+  const view = await readPortable(inspection);
+  if (view.version === 3) {
+    const result = await importProject(view.revision, "demo", resources, {
+      libraryAliases: [{ uri: "local", target: "parts" }],
+    });
+    if (result.ok) result.snapshot.data.original("demo.kicad_pcb").byteLength;
+    // @ts-expect-error A library binding needs a target.
+    await importProject(view.revision, "demo", resources, {libraryAliases: [{uri:"local"}]});
+  }
+  // @ts-expect-error Inspection requires manifest bytes.
+  await inspectProject("zpg.json", resources);
+  // @ts-expect-error Portable data has a versioned shape.
+  view.invalidProperty;
+  mount(document.body, {src:"./view.json", expected:view.revision}).dispose();
+}
+// @ts-expect-error A stage also requires exactly one source.
+stagePage({src:"./view.json", data:{}});
 // @ts-expect-error Conflicting sources.
 mount(document.body, {src:"./view.json", data:{}});
 `);
     await exec(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
       "--strict", "--noEmit", "--module", "NodeNext", "api.ts"], options(cwd));
-    await exec(process.execPath, ["--input-type=module", "-e", api + `
-import { importProject } from "@takazudo/zudo-pcb-gen/kicad";
-import { inspectProject, readPortable } from "@takazudo/zudo-pcb-gen/project";
-if (![importProject, inspectProject, readPortable].every(f => typeof f === "function")) throw Error("Invalid project API");
-`], options(cwd));
+    await exec(process.execPath, ["--input-type=module", "-e", api], options(cwd));
     console.log("PASS", name, "create, install, uninstall, ci, validate, types and ESM");
     await npm(cwd, "run", "build");
     assert.equal(json(join(cwd, "dist/assets.json")).generator, cli + "@" + version);

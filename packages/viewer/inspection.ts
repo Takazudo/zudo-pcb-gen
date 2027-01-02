@@ -109,10 +109,11 @@ export function inspection(host:HTMLElement,options:Options,data:InspectionView,
     nav.append(tab);
   }
   details.setAttribute("aria-label","Inspector");
+  details.className="zpg-inspection";
   search.type="search";
   search.placeholder="Find object   /";
   search.setAttribute("aria-label","Find object");
-  list.className="zpg-list";
+  list.className="zpg-list zpg-objects";
   side.append(node("h2","Objects"),search,list);
   stage.className="zpg-stage";
   stage.setAttribute("aria-label","Drawing");
@@ -179,8 +180,9 @@ export function inspection(host:HTMLElement,options:Options,data:InspectionView,
     if (!board) return;
     details.append(node("h2","Inspector"));
     if (entry) {
-      details.append(node("strong",entry.label),node("small",entry.id),node("p",entry.description),
-        button("Clear selection",()=>select("")));
+      const identity=node("div");
+      identity.append(node("strong",entry.label),node("small",entry.id));
+      details.append(identity,button("Clear selection",()=>select("")),node("p",entry.description));
       paginate(details,Array.from(entry.links,id=>objects.get(id)!));
     } else {
       details.append(node("strong",scope!.key),node("p",board.parts.length+" linked parts · "+
@@ -188,7 +190,11 @@ export function inspection(host:HTMLElement,options:Options,data:InspectionView,
         node("p",board.correspondence==="board-only"?"No schematic proof":"Terminal match only"),
         node("p","Stored fills only · Freshness unknown · No path analysis"));
       if (scope?.instance && !scope.instance.transform) details.prepend(node("strong","Unplaced · Local coordinates"));
-      if (board.warnings.length) details.append(node("p",board.warnings.join(" · ")));
+      if (board.warnings.length) {
+        const warnings=node("p",board.warnings.join(" · "));
+        warnings.className="zpg-warnings";
+        details.append(warnings);
+      }
     }
   }
   const cameras=new Map<string,{zoom:number;x:number;y:number;yaw:number;layer:string}>();

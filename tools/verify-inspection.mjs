@@ -51,7 +51,7 @@ try {
       if (url.origin!=="https://localhost" || !/^\/(before|after|probe)\/[a-z]+\.(html|js|css|json)$/.test(url.pathname)) return route.abort();
       return route.fulfill({path:join(root,url.pathname)});
     });
-    for (const width of [390,820,821,1440]) {
+    for (const width of [390,539,540,541,820,821,1440]) {
       await page.setViewportSize({width,height:width===1440?900:844});
       for (const route of ["index","offline","dual"]) {
         let previous;
@@ -95,6 +95,19 @@ try {
           if (key==="after" && previous) assert.deepEqual({metrics,image},previous,name);
           if (key!=="probe") continue;
           assert.equal(await host.locator("[data-silk]").count(),2);
+          const details=host.locator("aside[aria-label=Inspector]");
+          const checkInspector=async()=>assert.equal(await details.evaluate(el=>{
+            if (el.scrollWidth>el.clientWidth) return "Horizontal overflow";
+            const bounds=el.getBoundingClientRect();
+            for (const item of el.children) {
+              if (!item.getClientRects().length) continue;
+              const r=item.getBoundingClientRect();
+              if (r.left<bounds.left-1 || r.right>bounds.right+1 || r.bottom>bounds.bottom+1 ||
+                r.top<bounds.top-1 || item.scrollWidth>item.clientWidth+1) return item.tagName+" clipped";
+            }
+            return "OK";
+          }),"OK",name);
+          await checkInspector();
           const stage=host.locator(".zpg-stage");
           await stage.focus();
           const initial=await svg.getAttribute("viewBox");
@@ -109,7 +122,6 @@ try {
           await search.fill(pin.id);
           await search.press("Enter");
           assert.equal(await host.getAttribute("data-selected"),pin.id);
-          const details=host.locator("aside[aria-label=Inspector]");
           for (const id of pin.pads) assert.equal(await details.locator('[data-object="'+id+'"]').count(),1);
           await details.locator('[data-object="'+pin.net+'"]').click();
           assert.equal(await host.getAttribute("data-selected"),pin.net);
@@ -117,12 +129,21 @@ try {
             assert.equal(await other.getAttribute("data-selected"),"");
             assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector("iframe")),true);
           }
+          await checkInspector();
+          assert.equal(await details.locator("small").evaluate(el=>getComputedStyle(el).display),"block");
           if (route==="index") await capture("-net");
+          const clear=details.getByText("Clear selection");
+          await clear.focus();
+          await page.keyboard.press("Tab");
+          assert.ok(await details.locator("button[data-object]:focus").count());
+          await checkInspector();
           await host.locator("button[data-view='3d']").click();
           assert.match(await host.locator("output").innerText(),/Anchor proxies/);
           assert.equal(await host.locator("svg [data-scope]").count(),2);
           if (route==="index") await capture("-3d");
           await host.locator("button[data-view=pcb]").click();
+          await clear.click();
+          assert.equal(await host.getAttribute("data-selected"),"");
           await host.locator("select[aria-label=Board]").selectOption("instance:slot1");
           assert.equal(await host.getAttribute("data-selected"),"");
           assert.equal(await host.locator("[data-silk]").count(),0);

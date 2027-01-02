@@ -167,13 +167,18 @@ export function checkAssembly(boards: InspectionBoard[], assembly: InspectionVie
   if (!assembly) return;
   check(assembly.instances.length <= 12, "Too many inspection occurrences");
   check(!assembly.pairs.length, "Inspection cannot prove cross-board connections");
-  let budget = 24000;
+  let budget = 24000, silkBudget = 50000;
   for (const row of assembly.instances) {
     const board = boards.find(b => b.id === row.design);
     check(board, "Unknown assembly board");
     if (row.transform) {
-      budget -= board.footprints.length + board.outlines.reduce((n,o) => n + o.points.length,0);
-      check(budget >= 0, "Too much assembly geometry");
+      // Wireframes repeat holes and edges on both faces, but draw
+      // artwork and non-mechanical anchors on their own side only.
+      const planes = board.thickness === null ? 1 : 2;
+      budget -= planes * board.outlines.reduce((n,o) => n + o.points.length,0);
+      for (const f of board.footprints) budget -= f.mechanical ? planes * f.pads.length : 1;
+      for (const mark of board.silk) silkBudget -= mark.points.length;
+      check(budget >= 0 && silkBudget >= 0, "Too much assembly geometry");
     }
   }
 }

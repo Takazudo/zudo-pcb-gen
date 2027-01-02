@@ -92,6 +92,7 @@ export async function readScene(bytes:Uint8Array, manifest:Manifest=new Map()) {
   if (board.traces.some(t=>t.mid)) warnings.add("Arcs shown as chords");
   if (board.zones.some(zone=>!zone.keepout)) warnings.add("Stored zone fills only · freshness unknown");
   const artwork = silkMarks(root);
+  if (artwork.omittedLines.size) warnings.add("Silk lines omitted · "+[...artwork.omittedLines].join(", "));
   const omitted = board.omittedPolygons.layers.filter(l => !l.endsWith(".SilkS") || artwork.omitted.has(l));
   if (omitted.length) warnings.add("Board polygons omitted · "+omitted.join(", "));
   const sides = [1,-1] as const;

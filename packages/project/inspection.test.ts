@@ -106,3 +106,35 @@ test("longest board scope, cancellation and restart from the same immutable inpu
   const view = await inspectProject(source,renamed);
   assert.equal(view.boards[0]!.parts.length,2);
 });
+
+test("a dashed silk line stays omitted even alongside supported artwork",async()=>{
+  const {manifestBytes,resources} = await probePair();
+  const m = JSON.parse(new TextDecoder().decode(manifestBytes));
+  const name = "boards/input/probe.kicad_pcb";
+  const data = Buffer.from(new TextDecoder().decode(resources.get(name)).replace("(type solid)) (layer \"B.SilkS\")","(type dash)) (layer \"B.SilkS\")"));
+  resources.set(name,data);
+  m.boards[0].pcb = await checksum(data);
+  const [b] = (await inspectProject(encode(m),resources)).boards;
+  assert.deepEqual(b!.silk.map(s=>s.points.length),[3]);
+  assert.ok(b!.warnings.includes("omitted.B.SilkS"));
+});
+
+test("placed assembly limits include repeated artwork and holes on each plane",async()=>{
+  const view = await sample();
+  for (const silk of [true,false]) {
+    const v = structuredClone(view), a = v.assembly!, b = v.boards[0]!;
+    const row = a.instances[0]!;
+    if (silk) b.silk[1]!.points = Array.from({length:5000},(_,i)=>[i,i%3]);
+    else {
+      const hole = b.footprints[2]!;
+      hole.pads = Array.from({length:1100},(_,i)=>({...hole.pads[0]!,id:"input:hole:"+i}));
+    }
+    const read = async()=>{
+      const {hash,...data} = v;
+      return readPortable({...data,hash:await checksum(encode(data))});
+    };
+    await read();
+    a.instances = Array.from({length:12},(_,i)=>({...row,id:"slot"+i}));
+    await assert.rejects(read(),/Too much assembly geometry/);
+  }
+});
