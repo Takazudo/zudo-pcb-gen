@@ -54,6 +54,25 @@ inside the supplied library directory. The internal name remains intact.
 Missing board and sheet members produce `kicad.footprint` warnings with
 the source span and object ID when available.
 
+For an authorized library referenced above the virtual project root,
+bind the exact table URI to a resource supplied in the same file map.
+For example, include `Parts.pretty/Contact.kicad_mod` and use this binding.
+
+```ts
+const mapped = await importProject(ticket, "ports", files, {
+  libraryAliases: [{ uri: "${KIPRJMOD}/../../Parts.pretty", target: "Parts.pretty" }],
+});
+```
+
+Each binding applies to one import and one enabled KiCad table entry.
+Only literal URIs starting with `${KIPRJMOD}/../` qualify. Targets must
+be project-relative, nonempty footprint directories ending in `.pretty`
+or symbol files ending in `.kicad_sym`. Missing members still produce
+diagnostics. Unknown, duplicate and ambiguous bindings fail the import.
+Bindings contribute to the snapshot revision without changing table bytes.
+No parent directories are opened. Omitting the option preserves the
+original lookup and diagnostics.
+
 Version recognition covers these projections only. Missing or ambiguous
 project references, external libraries and absent UUIDs limit cross-probing.
 An absent object ID means selection cannot survive refresh. Resolve a

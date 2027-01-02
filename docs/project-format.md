@@ -326,3 +326,5 @@ Run `node --test packages/project/*.test.ts` and
 `node --test tests/qualification.test.mjs`. Moving `upper` from Y 71 to 74
 without changing traces changes IN/OUT/GND pad groups from 1/1/1 to 2/2/1.
 Removing only via `up` from the original gives 1/2/1.
+
+For existing boards, see [read-only Project 3 inspection](inspection.md).

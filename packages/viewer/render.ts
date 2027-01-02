@@ -219,7 +219,7 @@ export function localScene(data:ProjectView, board:Board) {
   const surface:Surface = {
     thickness,bounds:[mm(x),mm(y),mm(u),mm(v)],
     outline:[[mm(x),mm(y)],[mm(u),mm(y)],[mm(u),mm(v)],[mm(x),mm(v)]],
-    zones:[],silk:[],holes:[],pads:[],traces,
+    zones:[],silk:[],silkPolygons:[],holes:[],pads:[],traces,
     models:board.models.map(model=>{
       const [a,b]=model.at.map(mm) as [number,number];
       const [w,h,d]=model.size;

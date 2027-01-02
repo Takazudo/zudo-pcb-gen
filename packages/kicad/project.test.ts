@@ -186,3 +186,64 @@ test("schematic footprint references require a supplied member even with a popul
   const affected = result.diagnostics.filter(d => d.code === "kicad.footprint").map(d => d.object);
   assert.deepEqual(affected, result.snapshot.data.sheets.flatMap(s => s.symbols.map(p => p.id)));
 });
+
+const parentUri = '${KIPRJMOD}/../../Parts.pretty';
+const alias = {uri:parentUri,target:"Parts.pretty"};
+function externalTable(extra = "") {
+  const files = fixture();
+  files.set("fp-lib-table",encode(`(fp_lib_table (version 7)
+    (lib (name Local) (type KiCad) (uri "${parentUri}")) ${extra})`));
+  files.set("Copy.pretty/Contact.kicad_mod",files.get("Parts.pretty/Contact.kicad_mod")!);
+  return files;
+}
+
+test("parent-relative libraries require explicit virtual bindings pinned to one snapshot", async () => {
+  const files = externalTable();
+  const warnings = (r:Awaited<ReturnType<typeof importProject>>) =>
+    r.diagnostics.map(d=>d.code).filter(c=>c==="kicad.library" || c==="kicad.footprint");
+  const plain = await importProject(ticket,"ports",files);
+  assert(plain.ok);
+  assert.deepEqual(warnings(plain),["kicad.library","kicad.footprint"]);
+  assert.deepEqual(warnings(await importProject(ticket,"ports",fixture())),[]);
+  const bindings = [{...alias}];
+  const pending = importProject(ticket,"ports",files,{libraryAliases:bindings});
+  bindings[0]!.target = "Copy.pretty";
+  const bound = await pending;
+  const copy = await importProject(ticket,"ports",files,{libraryAliases:bindings});
+  assert(bound.ok && copy.ok);
+  assert.deepEqual(warnings(bound),[]);
+  assert.deepEqual(warnings(copy),[]);
+  assert.notEqual(plain.snapshot.revision.manifest,bound.snapshot.revision.manifest);
+  assert.notEqual(copy.snapshot.revision.manifest,bound.snapshot.revision.manifest);
+  assert.deepEqual(bound.snapshot.data.original("fp-lib-table"),files.get("fp-lib-table"));
+  assert.equal(bound.snapshot.data.libraries[1]!.uri,parentUri);
+  assert.equal(bound.snapshot.data.libraries[1]!.members.get("Contact"),
+    bound.snapshot.data.documents.get("Parts.pretty/Contact.kicad_mod")!.root);
+  const again = await importProject(ticket,"ports",files,{libraryAliases:[]});
+  assert(again.ok);
+  assert.deepEqual(again.snapshot.revision,plain.snapshot.revision);
+});
+
+test("reject unsafe, unresolved, ambiguous or shadowing library aliases", async () => {
+  const invalid = ["../Parts.pretty","/Parts.pretty","C:\\Parts.pretty","./Parts.pretty",
+    "${KIPRJMOD}/Parts.pretty","Missing.pretty","symbols.kicad_sym"];
+  for (const target of invalid)
+    assert.equal((await importProject(ticket,"ports",externalTable(),{libraryAliases:[{...alias,target}]})).ok,false);
+  const ambiguous = externalTable(`(lib (name Other) (type KiCad) (uri "${parentUri}"))`);
+  assert.equal((await importProject(ticket,"ports",ambiguous,{libraryAliases:[alias]})).ok,false);
+  assert.equal((await importProject(ticket,"ports",externalTable(),{libraryAliases:[alias,alias]})).ok,false);
+  for (const uri of ["Parts.pretty",parentUri+"x"])
+    assert.equal((await importProject(ticket,"ports",fixture(),{libraryAliases:[{...alias,uri}]})).ok,false);
+});
+
+test("symbol and footprint aliases bind independently of option order", async () => {
+  const files = externalTable();
+  const symbol = {uri:'${KIPRJMOD}/../shared/symbols.kicad_sym',target:"symbols.kicad_sym"};
+  files.set("sym-lib-table",encode(`(sym_lib_table (version 7)
+    (lib (name Local) (type KiCad) (uri "${symbol.uri}")))`));
+  const first = await importProject(ticket,"ports",files,{libraryAliases:[alias,symbol]});
+  const second = await importProject(ticket,"ports",files,{libraryAliases:[symbol,alias]});
+  assert(first.ok && second.ok);
+  assert.equal(first.snapshot.data.sheets[1]!.symbols[0]!.definition?.tag,"symbol");
+  assert.deepEqual(first.snapshot.revision,second.snapshot.revision);
+});

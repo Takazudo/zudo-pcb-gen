@@ -173,7 +173,7 @@ function checkEnvelopes(board: Geometry, local: Part[]) {
 
 // Accept parsed JSON as well as UTF-8 or text. Never stringify a caller's
 // methods, invoke getters, or let JSON coercion silently remove fields.
-function plain(input: unknown) {
+export function plain(input: unknown) {
   let budget = 2_000_000;
   function visit(v: unknown, depth: number) {
     check(--budget >= 0 && depth < 24, "View too large");

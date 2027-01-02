@@ -1,10 +1,13 @@
 import { sameRevision, type Revision } from "../contracts/index.ts";
+import type { InspectionView } from "../project/inspection-types.ts";
+import { readPortable } from "../project/portable.ts";
+import { inspection } from "./inspection.ts";
 import { readView } from "../project/validate.ts";
 import type { View as ProjectView } from "../project/view.ts";
 import { inspector, type View } from "./inspector.ts";
 
 export type Options = {
-  data?: ProjectView;
+  data?: ProjectView | InspectionView;
   src?: string;
   board?: string;
   sheet?: string;
@@ -15,6 +18,7 @@ export type Options = {
   theme?: "auto"|"dark"|"light";
   height?: number|string;
   load?: "visible"|"manual"|"eager";
+  expected?: Revision;
   fullscreen?: { href:string; revision:Revision };
   subscribe?: (notify:(revision:Revision)=>void)=>()=>void;
 };
@@ -28,10 +32,15 @@ export function mount(root:HTMLElement, options:Options) {
   host.style.height=typeof options.height==="number" ? options.height+"px" : options.height ?? "36rem";
   root.append(host);
   let disposed=false, serial=0;
+  // A subscription announces a required source revision, including retries.
+  // Explicit update() supplies its own snapshot and does not read that source.
+  let required:Revision|undefined;
+  let openedInspection=false;
+  const pin=options.expected && {...options.expected};
   let pending:AbortController|undefined;
   let observer:IntersectionObserver|undefined;
   let unsubscribe:(()=>void)|undefined;
-  let current:ReturnType<typeof inspector>|undefined;
+  let current:ReturnType<typeof inspector>|ReturnType<typeof inspection>|undefined;
   const message=document.createElement("div");
   message.className="zpg-load";
   message.setAttribute("role","status");
@@ -53,15 +62,43 @@ export function mount(root:HTMLElement, options:Options) {
     pending?.abort();
     pending=undefined;
   }
-  function accept(input:unknown, expected?:Revision) {
-    let data:ProjectView;
-    try { data=readView(input); } catch { return fail("Invalid data"); }
-    if (expected && !sameRevision(data.revision,expected)) return fail("Revision mismatch");
-    if (!current) {
-      message.remove();
-      current=inspector(host,options,()=>void load());
+  async function accept(input:unknown, expected?:Revision) {
+    const ticket=serial;
+    let data:ProjectView|InspectionView;
+    try {
+      // Preserve synchronous legacy object updates. The portable reader
+      // checks View 3 content asynchronously, including offline data.
+      if (input && typeof input==="object" && !(input instanceof Uint8Array) &&
+          Object.getOwnPropertyDescriptor(input,"version")?.value!==3) data=readView(input);
+      else {
+        status(current?"Stale snapshot · Loading…":"Loading…");
+        data=await readPortable(input);
+      }
+    } catch {
+      if (ticket===serial) fail("Invalid data");
+      return;
     }
-    current.update(data);
+    if (ticket!==serial) return;
+    const initial=data.version===3 && !openedInspection && !expected ? options.fullscreen?.revision : undefined;
+    if ((pin && !sameRevision(data.revision,pin)) || (expected && !sameRevision(data.revision,expected)) ||
+        (initial && !sameRevision(data.revision,initial))) return fail("Revision mismatch");
+    message.remove();
+    if (data.version===3) {
+      current?.dispose();
+      const settings={...options};
+      // An ID can be reused by a different object in a replacement snapshot.
+      if (openedInspection) delete settings.selected;
+      current=inspection(host,settings,data,()=>void load());
+      openedInspection=true;
+    } else {
+      if (current && "update" in current) current.update(data);
+      else {
+        current?.dispose();
+        const legacy=inspector(host,options,()=>void load());
+        current=legacy;
+        legacy.update(data);
+      }
+    }
   }
   // Parser and transport exceptions can include untrusted response bytes or URLs.
   function fail(reason:"Invalid data"|"Revision mismatch"|"Load failed") {
@@ -70,9 +107,9 @@ export function mount(root:HTMLElement, options:Options) {
   function update(data:unknown) {
     if (disposed) return;
     cancel();
-    accept(data);
+    return accept(data);
   }
-  async function load(expected?:Revision) {
+  async function load() {
     if (disposed) return;
     if (options.src===undefined) return update(options.data);
     cancel();
@@ -84,7 +121,7 @@ export function mount(root:HTMLElement, options:Options) {
       if (ticket!==serial) return;
       if (!response.ok) return fail("Load failed");
       const bytes=new Uint8Array(await response.arrayBuffer());
-      if (ticket===serial) accept(bytes,expected);
+      if (ticket===serial) await accept(bytes,required);
     } catch {
       if (ticket===serial) fail("Load failed");
     } finally {
@@ -110,7 +147,10 @@ export function mount(root:HTMLElement, options:Options) {
   if (options.subscribe && options.src) {
     try {
       unsubscribe=options.subscribe(revision=>{
-        if (serial && !disposed && revision && typeof revision.manifest==="string") void load({...revision});
+        if (serial && !disposed && revision && typeof revision.manifest==="string") {
+          required={...revision};
+          void load();
+        }
       });
     } catch (error) { dispose(); throw error; }
   }

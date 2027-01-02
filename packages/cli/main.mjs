@@ -15,7 +15,8 @@ async function main([command, ...args]) {
       !(command === "validate" && args.every(a => ["--strict", "--json"].includes(a))))
     throw Error("Usage: zpg validate [--json] [--strict] | dev [--port PORT] | build");
   const input = capture(root);
-  const { view, report } = await inspect(input);
+  const { view, report } = await inspect(input, undefined, controller.signal);
+  controller.signal.throwIfAborted();
   assertCurrent(root, input);
   if (command === "build" && view) {
     await build(root, input, view, controller.signal);

@@ -80,6 +80,7 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
     if (!ref) warn(fp, "reference", "Footprint has no reference. Cross-probing unavailable.");
     return { ...identity(fp), library: value(fp), ref, value: property(fp, "Value")?.value,
       path: optional(fp, "path"), layer: field(fp, "layer"), anchor, angle,
+      attributes: one(fp, "attr")?.items.flatMap(item => "value" in item ? [item.value] : []) ?? [],
       models: children(fp, "model").map(n => value(n)),
       pads: children(fp, "pad").map(pad => {
         const placement = need(pad, "at"), size = need(pad, "size");
@@ -88,7 +89,7 @@ export function board(doc: SourceForm, diagnostics: Diagnostic[]) {
         if (!["rect", "circle", "oval", "roundrect"].includes(shape) || one(pad, "padstack")) {
           warn(pad, "pad", "Complex pad retained. Do not use its bounding size for contact checks.");
         }
-        return { ...identity(pad), pin: value(pad), type: value(pad, 1), shape, net: net(pad),
+        return { ...identity(pad), padstack: !!one(pad,"padstack"), pin: value(pad), type: value(pad, 1), shape, net: net(pad),
           local, centre: absolute(anchor, local, angle), angle: orientation(placement),
           width: positive(value(size)), height: positive(value(size, 1)), drill: drill(pad),
           layers: layers(pad), roundRectRatio: optional(pad, "roundrect_rratio") };

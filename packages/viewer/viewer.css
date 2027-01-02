@@ -148,3 +148,24 @@
   --control-bg:light-dark(#dfe9ef,#23303e);--selected:light-dark(#c3ede3,#22453f);--focus:light-dark(#7c4c00,#ffe196);
   --dots:light-dark(#c8d9e5,#263646);--hover:light-dark(#bdd0df,#394d60)
 }
+.zpg-viewer aside.zpg-inspection small {display:block;margin-top:var(--gap)}
+@container (max-width:820px) {
+  /* Keep the selected identity and its clear action together. Let the
+     inspector grow by rows, scrolling vertically only for long inventories. */
+  .zpg-viewer aside.zpg-inspection[aria-label] {
+    display:grid;grid-template-columns:repeat(var(--items),minmax(0,1fr));
+    max-height:clamp(6rem,28cqh,15rem);scroll-snap-type:y proximity;
+    align-items:center;gap:var(--gap);padding-inline:var(--inset)
+  }
+  .zpg-viewer aside.zpg-inspection[aria-label]>* {
+    max-height:none;max-width:none;overflow:visible;scroll-snap-align:start
+  }
+  .zpg-viewer aside.zpg-inspection[aria-label] :is(.zpg-warnings,button+p) {grid-column:1/-1}
+  .zpg-viewer .zpg-list.zpg-objects {scroll-snap-type:x mandatory}
+  .zpg-viewer .zpg-list.zpg-objects button {
+    flex:0 0 calc((100% + var(--gap)) / var(--count,3) - var(--gap));scroll-snap-align:start
+  }
+}
+@container (540px <= width <= 820px) {
+  .zpg-viewer .zpg-list.zpg-objects {--count:5}
+}

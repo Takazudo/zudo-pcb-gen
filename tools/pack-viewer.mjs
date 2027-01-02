@@ -6,6 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPortable } from "../packages/project/portable.ts";
 import { readView } from "../packages/project/validate.ts";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -69,12 +70,19 @@ export function packViewer(destination) {
 }
 
 export function stageProject(dir, destination, input, options={}) {
-  const data=readView(input);
+  stage(dir, destination, readView(input), options);
+}
+
+export async function stagePortable(dir, destination, input, options={}) {
+  stage(dir, destination, await readPortable(input), options);
+}
+
+function stage(dir, destination, data, options) {
   if ("data" in options || "src" in options) throw Error("Project owns the data source");
   mkdirSync(destination);
   const write=(name,contents)=>writeFileSync(join(destination,name),contents,{flag:"wx"});
   for (const name of ["mount.js","viewer.css","LICENSE.zfb.txt"]) write(name,read(join(dir,name)));
-  write("view.json",json(data));
+  write("view.json",data.version===3 ? JSON.stringify(data) : json(data));
   for (const [name,source] of [["index.html",{src:"./view.json"}],["offline.html",{data}]]) {
     const page=read(join(dir,name));
     if (!page.includes(slot+reference)) throw Error("Missing boot reference");

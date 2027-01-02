@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parse, ProjectError } from "../project/check.ts";
+import { inspectionManifest, inspectProject, resourceLimit, totalLimit } from "../project/inspection.ts";
 import { compileProject, readProject, readView, toView } from "../project/index.ts";
 
 export const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -21,7 +22,7 @@ export function openRoot(path) {
 
 // Only invoked on names accepted by the manifest allowlist below. Check
 // each parent as well as the descriptor, before and after a bounded read.
-function resource({ root, checkRoot }, file) {
+function resource({ root, checkRoot }, file, max) {
   const path = join(root, file);
   function checkPath() {
     checkRoot();
@@ -37,7 +38,7 @@ function resource({ root, checkRoot }, file) {
   let fd;
   try {
     const stat = checkPath();
-    if (stat.size > limit) throw problem("host.size", file, "Resource exceeds 256 KiB");
+    if (stat.size > max) throw problem("host.size", file, max === limit ? "Resource exceeds 256 KiB" : "Inspection byte budget exceeded");
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     if (!same(stat, fstatSync(fd)) || !same(stat, checkPath())) throw Error();
     const bytes = Buffer.alloc(stat.size + 1);
@@ -62,33 +63,40 @@ function resource({ root, checkRoot }, file) {
 export function capture(root) {
   const paths = new Map([["manifest", "zpg.json"]]);
   const bytes = new Map();
-  let product, issue;
+  let product, issue, inspection = false, remaining = totalLimit;
   function read(file) {
-    const data = resource(root, file);
+    const data = resource(root, file, inspection ? Math.min(remaining, resourceLimit) : limit);
+    if (inspection) remaining -= data.length;
     bytes.set(file, data);
     return data;
   }
   try {
     const m = parse(read("zpg.json"));
     if (typeof m?.product === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(m.product)) product = m.product;
-    if (!Array.isArray(m.circuits) || m.circuits.length > 32 ||
-        !Array.isArray(m.boards) || m.boards.length > 16) throw Error();
     function declare(key, file) {
       if (paths.has(key)) throw Error();
       paths.set(key, file);
     }
-    for (const row of m.circuits) {
-      if (typeof row.file !== "string" || !/^circuits\/[a-z][a-z0-9-]{0,31}\.json$/.test(row.file)) throw Error();
-      declare("circuit:" + row.id, row.file);
-    }
-    for (const row of m.boards) {
-      if (typeof row.id !== "string" || !/^[a-z][a-z0-9-]{0,19}$/.test(row.id) ||
-          row.file !== "boards/" + row.id + "/board.json") throw Error();
-      declare("board:" + row.id, row.file);
-    }
-    if (m.assembly !== undefined) {
-      if (m.assembly !== "assembly.json") throw Error();
-      declare("assembly", m.assembly);
+    if (m.version === 3) {
+      inspection = true;
+      for (const row of inspectionManifest(m).boards)
+        for (const file of row.files) declare(file.source, file.path);
+    } else {
+      if (!Array.isArray(m.circuits) || m.circuits.length > 32 ||
+          !Array.isArray(m.boards) || m.boards.length > 16) throw Error();
+      for (const row of m.circuits) {
+        if (typeof row.file !== "string" || !/^circuits\/[a-z][a-z0-9-]{0,31}\.json$/.test(row.file)) throw Error();
+        declare("circuit:" + row.id, row.file);
+      }
+      for (const row of m.boards) {
+        if (typeof row.id !== "string" || !/^[a-z][a-z0-9-]{0,19}$/.test(row.id) ||
+            row.file !== "boards/" + row.id + "/board.json") throw Error();
+        declare("board:" + row.id, row.file);
+      }
+      if (m.assembly !== undefined) {
+        if (m.assembly !== "assembly.json") throw Error();
+        declare("assembly", m.assembly);
+      }
     }
     for (const file of paths.values()) {
       if (!bytes.has(file)) {
@@ -100,14 +108,30 @@ export function capture(root) {
       error.diagnostic?.message ?? "Check JSON and resource declarations");
   }
   const fingerprint = hash(JSON.stringify([issue, [...bytes].map(([key, data]) => [key, hash(data)])]));
-  return { product, paths, bytes, issue, fingerprint };
+  return { product, paths, bytes, issue, fingerprint, inspection };
 }
 
-export async function inspect(input, ticket) {
+export async function inspect(input, ticket, signal) {
   const { paths, bytes } = input;
   let failures = input.issue ? [input.issue] : [];
   if (!failures.length) {
     try {
+      if (input.inspection) {
+        const view = await inspectProject(bytes.get("zpg.json"), bytes, ticket, signal);
+        const diagnostics = view.boards.flatMap(b => [
+          ...b.warnings, b.correspondence, "native-not-run",
+        ].map(code => ({ severity:"warning", code:"inspection." + code, object:b.id,
+          file: paths.get("board:" + b.id) ?? paths.get("prepared:" + b.id) })));
+        return { view, report: {
+          status:"incomplete", native:"not-run", revision:view.revision, diagnostics,
+          inputs:view.origins.map(({ source, hash }) => ({ source, file:paths.get(source), hash })),
+          boards:view.boards.map(b => ({
+            id:b.id, correspondence:b.correspondence, components:b.parts.length, footprints:b.footprints.length,
+            pads:b.footprints.reduce((sum,f) => sum + f.pads.length,0), nets:b.nets.length,
+            traces:b.traces.length, vias:b.vias.length, zones:b.zones.length,
+          })),
+        } };
+      }
       const project = await readProject(bytes.get("zpg.json"), bytes, ticket);
       const view = readView(JSON.stringify(toView(await compileProject(project))));
       const diagnostics = view.diagnostics.map(d => {

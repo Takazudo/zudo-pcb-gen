@@ -1,10 +1,37 @@
-# Create a local ZPG project
+# Create a ZPG project
 
-Use Node 24.22.3 and npm 11. The three packages are private local tarballs.
-The future command `npm create @takazudo/zudo-pcb-gen@latest demo` is
-pending a public release. Use this local workflow today.
+Use Node 24.22.3 and npm 11. Choose a new project name under an
+existing directory. Creation refuses existing targets, even empty ones.
 
-## Prepare the packages
+## Install from npm after publication
+
+The first release candidate is 0.1.0. Check the registry before using
+these commands. A successful local rehearsal does not prove publication.
+
+```sh
+npm create @takazudo/zudo-pcb-gen@0.1.0 demo
+cd demo
+npm install
+npm run validate
+npm run build
+npm run dev
+```
+
+Stop dev with Ctrl+C. Commit package-lock.json and use `npm ci` on the
+next install. For a two-board assembly use
+`npm create @takazudo/zudo-pcb-gen@0.1.0 stack -- --two-board` in the
+parent directory. To select the current release at creation time, use
+`npm create @takazudo/zudo-pcb-gen@latest demo`. The initializer writes
+its own exact version for both the CLI and viewer. Keep the versions
+together on updates. Set aside the previous dist when changing generators.
+
+For a document embed, import `stagePage` from
+`@takazudo/zudo-pcb-viewer/stage` in your build script. Write the returned
+HTML beside the viewer files as described in [embedding](embedding.md).
+Use a separate directory or remove your own extra HTML before the next
+build. The CLI protects modified output directories.
+
+## Prepare private offline packages
 
 In the repository root run the following. The second command prints a new
 scratch directory containing the CLI, initializer and viewer archives.
@@ -45,7 +72,9 @@ Open the printed loopback URL. Use `npm run dev -- --port 0` for a free port.
 The server exposes only the viewer, its stylesheet and module, a current
 portable view at `/view.json`, and revision events at `/events`. Keep it local.
 There is no file browser or write endpoint. The host reads zpg.json and
-its declared regular resources only, up to 256 KiB each. Links are refused.
+its declared regular resources only. The manifest and authoring resources
+are limited to 256 KiB each. Version 3 inspection resources have a separate
+8 MiB per-file and 24 MiB combined budget. Links are refused.
 Restart dev if you replace the project root itself.
 
 ## Make two edits
@@ -153,3 +182,33 @@ VIEWER_WEBKIT=1 VIEWER_SHOTS=1 node tools/verify-project.mjs
 The WebKit command requires the matching Playwright browser and libraries.
 The verifier reports file-scheme results separately. On a host where
 navigation to files is prohibited, set ZPG_NO_FILE=1 to mark it NOT RUN.
+
+
+## Rehearse the three-package release
+
+Run in a clean checkout after `npm ci --ignore-scripts`. Use a fresh
+destination outside the repository. The packer compares npm dry-run and
+actual inventories and the extracted bytes of every file. Its JSON report
+includes the manifests, package SHA-256, sha512 integrity and per-file
+digests. GNU tar is required.
+
+```sh
+scratch="$(mktemp -d)"
+node tools/pack-release.mjs "$scratch/candidates" > "$scratch/inventory.json"
+node tools/verify-release.mjs
+```
+
+The verifier compares two fresh packs, serves only those three archives
+and their metadata on loopback, then exercises creation, dependency locks,
+removal, reinstall, validation, build, dev and exported APIs. Neither tool
+publishes. Retain the source SHA and inventory with the release review.
+
+For the first release, review the viewer, CLI and initializer in that
+order. Serialize publication under one operator on the reviewed main SHA.
+Verify the registry owner, approval and pending runs before each step.
+Check the downloaded package bytes, latest tag, dependency pins and
+integrity before continuing. On interruption, reconcile the registry and
+pending actions first. Resume only missing packages. Stop on conflicting
+bytes or ownership and review a new patch version for corrections.
+Finally repeat the npm commands with an empty cache against the public
+registry and check both the static viewer and the offline page.

@@ -78,3 +78,7 @@ export async function compileProject(project: Project): Promise<ProjectSnapshot>
 export function toView(snapshot: ProjectSnapshot) {
   return snapshot.data.view;
 }
+
+export { inspectProject } from "./inspection.ts";
+export { readPortable } from "./portable.ts";
+export type { InspectionView, InspectionBoard } from "./inspection-types.ts";
