@@ -20,7 +20,7 @@ export function viewerFiles() {
   const read = name => readFileSync(join(dir, name), "utf8");
   const index = read("assets.json");
   // Same reviewed V inventory as packages/viewer/browser.test.ts.
-  if (hash(index) !== "23d9873e99aca002705c33518fae5597afa60f55fb484a9b34c8302942a5f6a1")
+  if (hash(index) !== "73c95155445862fc3c3bd8376b6aa280eddb9e33bdc24227d4314edeb5baf5b4")
     throw Error("Unexpected viewer inventory");
   const { assets } = JSON.parse(index);
   return Object.fromEntries([...shared, ...templates].map(name => {

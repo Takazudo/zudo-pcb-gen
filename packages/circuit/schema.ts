@@ -48,7 +48,7 @@ export const circuitSchema = {
       value: field(/^[A-Za-z0-9][A-Za-z0-9_+.%/-]{0,15}$/, "Use a short plain value such as 4.7k or 100nF (up to 16 characters)."),
     }), 1, 32),
     nets: list(record({
-      id, name: field(netName, "Use up to ten uppercase letters, digits or underscores. One leading + or - is allowed, as in +12V."),
+      id, name: field(netName, "Use up to ten characters, including an optional leading + or -. Start the rest with an uppercase letter or digit, then use uppercase letters, digits or underscores, as in +12V."),
       terminals: list(terminal, 2, 64),
     }), 1, 32),
     constraints: list(record({
