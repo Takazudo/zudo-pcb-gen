@@ -112,3 +112,8 @@ export async function revision(ticket: Request, origins: readonly Origin[]): Pro
   const hex = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
   return Object.freeze({ ...current, manifest: digest(hex) });
 }
+
+// Display name of a net, at most ten characters with an optional sign. Every
+// accepted character is literal in a quoted KiCad label, so native files carry
+// the author's spelling. Identity always comes from the net ID.
+export const netName = /^(?:[A-Z0-9][A-Z0-9_]{0,9}|[+-][A-Z0-9][A-Z0-9_]{0,8})$/;

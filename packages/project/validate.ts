@@ -1,4 +1,4 @@
-import { clockwise, digest, nm, objectId, projectId, request } from "../contracts/index.ts";
+import { clockwise, digest, netName, nm, objectId, projectId, request } from "../contracts/index.ts";
 import { geometry as checkGeometry, type Plan } from "../board-generator/layout.ts";
 import { readAssembly, readLink, vector } from "./assembly.ts";
 import { check, fields, freeze, id, list, lookup, match, member, parse, ref, scope, unique } from "./check.ts";
@@ -7,7 +7,7 @@ import { padId, placeholder, type BoardEntry, type Copper, type Geometry, type X
 import { sheet } from "./read.ts";
 import { derive, type CircuitIntent, type View } from "./view.ts";
 
-const signal = (v: unknown) => match(v, /^[A-Z][A-Z0-9_]{0,9}$/);
+const signal = (v: unknown) => match(v, netName);
 function part(v: unknown): Part {
   const p = fields(v, "id circuit board ref value kind symbol land footprint pins");
   const key = objectId(member(p.id));

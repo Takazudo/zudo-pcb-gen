@@ -36,8 +36,9 @@ Each fix has its own pull request.
   `packages/viewer/board-sheet.test.ts`. The board list stays sorted by ID.
 - #85: warnings are information and never manufacturing rules. Nearby copper
   of different nets is reported only for a distance that the author sets.
-- #86: existing names keep their exact output. A leading digit or sign is
-  accepted where the name survives a round trip. Net IDs stay strict.
+- #86, resolved: existing names keep their exact output. A leading digit or
+  sign is accepted and generated files use the same spelling. Net IDs stay
+  strict. The regression test is `packages/project/supply-names.test.ts`.
 
 ## Source note for #82
 
