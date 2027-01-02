@@ -109,17 +109,20 @@ export function inside(p: XY, s: Shape) {
   return odd;
 }
 
-export function intersects(a: Shape,b: Shape) {
-  if (!overlapping(a,b)) return false;
+// Without a gap, touching counts. With a gap in nm, the shapes have to be
+// strictly closer than that. Both comparisons are exact.
+export function intersects(a: Shape,b: Shape,gap = 0) {
+  const g = 2*gap, strict = gap>0;
+  if (!overlapping(g ? { left:a.left-g, top:a.top-g, right:a.right+g, bottom:a.bottom+g } : a,b)) return false;
   if (inside(a.edges[0]![0],b) || inside(b.edges[0]![0],a)) return true;
-  const r = a.radius+b.radius;
+  const r = a.radius+b.radius+g;
   for (const ab of a.edges) {
     const [p,q] = ab, box = bounds([p,q],r);
     for (const cd of b.edges) {
       const [s,t] = cd;
       if (Math.max(s.x,t.x)<box.left || Math.min(s.x,t.x)>box.right ||
           Math.max(s.y,t.y)<box.top || Math.min(s.y,t.y)>box.bottom) continue;
-      if (near(p,cd,r) || near(q,cd,r) || near(s,ab,r) || near(t,ab,r) ||
+      if (near(p,cd,r,strict) || near(q,cd,r,strict) || near(s,ab,r,strict) || near(t,ab,r,strict) ||
           (cross(p,q,s)*cross(p,q,t)<0n && cross(s,t,p)*cross(s,t,q)<0n)) return true;
     }
   }

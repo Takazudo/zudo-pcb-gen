@@ -19,7 +19,7 @@ agreement, so a correct fix leaves that line as it is. Exit 1 means that the run
 | #82 messages | `mistakes`, one change each to a valid project |
 | #83 board, sheet and parts | `separateBoards`, one circuit, board and sheet per ID |
 | #84 labels in the PCB view | `separateBoards`, looks for drawn references or values |
-| #85 warnings | `cautions`, valid boards with one questionable item |
+| #85 warnings | `cautions`, valid boards with one questionable item and the matching request |
 | #86 supply names | `supplyNames`, display names on the unchanged net ID |
 
 The neighboring test covers only what stays true after a fix. Move a case
@@ -34,8 +34,10 @@ Each fix has its own pull request.
   come first, see [viewer options](viewer-api.md). Parts lists the selected
   board first and sorts by reference. The regression test is
   `packages/viewer/board-sheet.test.ts`. The board list stays sorted by ID.
-- #85: warnings are information and never manufacturing rules. Nearby copper
-  of different nets is reported only for a distance that the author sets.
+- #85, resolved: near copper, loose copper and a via in a pad are warnings that
+  the author asks for in [settings.notices](project-format.md#copper-notices).
+  There is no default distance. The regression test is
+  `packages/project/notices.test.ts`.
 - #86, resolved: existing names keep their exact output. A leading digit or
   sign is accepted and generated files use the same spelling. Net IDs stay
   strict. The regression test is `packages/project/supply-names.test.ts`.

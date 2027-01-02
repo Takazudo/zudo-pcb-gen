@@ -6,6 +6,7 @@ import { localLabels, networks, type Net, type Part } from "./compose.ts";
 import { padId, placeholder, type BoardEntry, type Copper, type Geometry, type XY } from "./physical.ts";
 import { sheet } from "./read.ts";
 import { derive, type CircuitIntent, type View } from "./view.ts";
+import { readNotices } from "./notices.ts";
 
 const signal = (v: unknown) => match(v, netName);
 function part(v: unknown): Part {
@@ -206,7 +207,7 @@ export function readView(input: unknown): View {
     input = parse(input);
   }
   plain(input);
-  const v = fields(input, "version revision parts symbols signals nets sheets inventory boards ports links assembly objects reverse diagnostics", "circuits");
+  const v = fields(input, "version revision parts symbols signals nets sheets inventory boards ports links assembly objects reverse diagnostics", "circuits notices");
   check(v.version === 1 || v.version === 2, "Unsupported view version");
   const circuits = v.version === 2 ? list(v.circuits, 32, (value): CircuitIntent => {
     const c = fields(value, "id version unresolved");
@@ -255,7 +256,8 @@ export function readView(input: unknown): View {
     return sheet({ id, title, parts },index);
   }, 1);
   check(parts.every(p => sheets.some(s => s.parts.includes(p.id))), "Hidden occurrence");
-  const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets }, circuits);
+  const view = derive({ revision, parts, nets, ports, links, inventory, boards, assembly, sheets,
+    notices: v.notices === undefined ? undefined : readNotices(v.notices, "$.notices", false) }, circuits);
   check(same(view,input), "Inconsistent view data or indices");
   return freeze(view);
 }

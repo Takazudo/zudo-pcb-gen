@@ -93,7 +93,9 @@ Validation exits 1 on unreadable or invalid data. Valid work in progress
 remains inspectable and buildable. Strict mode exits 2 for disconnected
 copper, missing assignments or incomplete assembly. Optional model warnings
 and native checks marked `not-run` are separate. A correspondence match
-does not prove continuity or clearance.
+does not prove continuity or clearance. Ask for warnings about near copper,
+loose copper and vias in pads with
+[copper notices](project-format.md#copper-notices).
 
 Inspect the site at `http://127.0.0.1:3000/` after stopping dev. Copy the
 whole dist directory for a static HTTP site under any path. Its assets.json

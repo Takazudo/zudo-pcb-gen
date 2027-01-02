@@ -24,7 +24,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(report));
   } else {
     console.log(report.status + " · native checks not run");
-    for (const d of report.diagnostics) console.log(d.file, d.code, d.object ?? d.message);
+    for (const d of report.diagnostics) console.log(d.file, d.code, d.object ?? d.message, ...(d.peer ? [d.peer] : []));
   }
   if (!view) process.exitCode = 1;
   else if (args.includes("--strict") && report.status === "incomplete") process.exitCode = 2;

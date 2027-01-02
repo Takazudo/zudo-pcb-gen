@@ -96,7 +96,8 @@ export function capture(root) {
       }
     }
   } catch (error) {
-    issue = error.file ? error : problem("project.manifest", "zpg.json", "Check JSON and resource declarations");
+    issue = error.file ? error : problem("project.manifest", "zpg.json",
+      error.diagnostic?.message ?? "Check JSON and resource declarations");
   }
   const fingerprint = hash(JSON.stringify([issue, [...bytes].map(([key, data]) => [key, hash(data)])]));
   return { product, paths, bytes, issue, fingerprint };
@@ -115,7 +116,8 @@ export async function inspect(input, ticket) {
           const block = project.blocks.find(b => b.id === net.sources[0].split(":")[0]);
           return { ...d, file: paths.get("circuit:" + block.circuit) };
         }
-        const board = view.boards.find(b => "board:" + b.id === d.object || b.nets.some(n => n.id === d.object));
+        const board = view.boards.find(b => "board:" + b.id === d.object || b.nets.some(n => n.id === d.object) ||
+          b.copper.some(c => c.id === d.object));
         const file = board ? paths.get("board:" + board.id) :
           d.category === "assembly" && paths.has("assembly") ? "assembly.json" : "zpg.json";
         return { ...d, file };
