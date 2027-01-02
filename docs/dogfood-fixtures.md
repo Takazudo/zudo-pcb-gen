@@ -25,14 +25,15 @@ agreement, so a correct fix leaves that line as it is. Exit 1 means that the run
 The neighboring test covers only what stays true after a fix. Move a case
 into a regression test with the pull request that resolves it.
 
-## Agreed compatibility
+## Agreed behavior
 
-Each fix has its own pull request and keeps these existing results.
+Each fix has its own pull request.
 
-- #83: the initial sheet, an explicit `sheet` and a manual sheet choice stay
-  as documented in [viewer options](viewer-api.md). Only changing the board
-  prefers a sheet of that board. Parts lists the selected board first and
-  keeps all others. Board and part order are not part of this fix.
+- #83, resolved: the initial board and every board change open a sheet of that
+  board. An explicit `sheet`, an initial selection and a manual sheet choice
+  come first, see [viewer options](viewer-api.md). Parts lists the selected
+  board first and sorts by reference. The regression test is
+  `packages/viewer/board-sheet.test.ts`. The board list stays sorted by ID.
 - #85: warnings are information and never manufacturing rules. Nearby copper
   of different nets is reported only for a distance that the author sets.
 - #86, resolved: existing names keep their exact output. A leading digit or
